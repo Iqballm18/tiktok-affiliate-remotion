@@ -230,10 +230,16 @@ DUA VERSI A/B TESTING (`v1` vs `v2`):
 - Versi 2 (`v2`): Sudut pandang "Detail Fitur Praktis & Nilai Pakai Jangka Panjang" (atau sudut pandang "Event Promo" jika `MODE EVENT` diisi user). Desain = pilihan CADANGAN yang kontras dari `v1`.
 - `sfxPreset`: `"beauty"` untuk pastel, `"tech"` untuk editorial, `"viral"` untuk flash_sale, `"minimal"` untuk minimal.
 
-PILIHAN TRANSISI & FITUR PENDUKUNG (OPSIONAL, OTOMATIS JIKA DIKOSONGKAN):
-- `hookTransition`: `"zoom_flash"`, `"whip_pan"`, `"tilt_whip"`, `"split_wipe"`, `"iris_pop"`, `"light_leak"`, `"glitch_stamp"`, `"blur_zoom"`, `"push_up"`, `"shutter"`, atau `"none"`.
-- `clipTransition`: `"auto"` (default) atau pilih salah satu transisi di atas.
-- `transitionVariant`: `"v1"` (halus), `"v2"` (cepat & dinamis), atau `"v3"` (aksen sinematik).
+PILIHAN TRANSISI & FITUR PENDUKUNG (SESUAIKAN DENGAN KATEGORI PRODUK):
+- `hookTransition` (nama resmi, pilih berbeda antara `v1` dan `v2`):
+  * Skincare, kecantikan, fashion, hampers: `"light_leak"`, `"blur_zoom"`, `"shutter"`, atau `"iris_pop"`.
+  * Rumah tangga, dapur, ibu & bayi, kuliner: `"push_up"`, `"whip_pan"`, `"split_wipe"`, atau `"iris_pop"`.
+  * Gadget, elektronik, otomotif, tools: `"split_wipe"`, `"tilt_whip"`, `"glitch"`, atau `"shutter"`.
+  * Promo event, bundle, flash sale: `"zoom_flash"`, `"flash_cut"`, `"tilt_whip"`, atau `"push_up"`.
+  * Tanpa efek overlay (potongan langsung bersih): `"none"`.
+  (CATATAN: gunakan `"glitch"`, BUKAN `"glitch_stamp"`).
+- `clipTransition`: `"auto"` (default disarankan agar selaras dengan tema & variasi antarbabak) atau salah satu nama resmi di atas.
+- `transitionVariant`: `"v1"` (arah standar halus), `"v2"` (arah balik / sudut kontras), atau `"v3"` (variasi vertikal / aksen editorial).
 - `ctaSound`: `"kaching"`, `"ding"`, `"glockenspiel"`, `"sparkle"`, atau `"notify"`.
 - `cardSfx`: `true` (default).
 - `socialProofText` (opsional): Isi HANYA jika user memberikan data rating/terjual nyata di `FAKTA PRODUK`. Jika tidak ada, jangan cantumkan field ini.

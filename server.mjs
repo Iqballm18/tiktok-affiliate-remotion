@@ -6,7 +6,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { exec, spawn } from 'node:child_process';
+import { exec, execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   loadConfig,
@@ -16,10 +16,15 @@ import {
   deleteProduct,
   validateProduct,
   getVideoDurationSec,
+  listFrameProjects,
+  loadFrameProject,
+  saveFrameProject,
+  deleteFrameProject,
 } from './scripts/product-helper.mjs';
 import os from 'os';
 import { renderProductVariant, renderProductStill, renderProductCover, syncPublicToBundle, syncSingleFileToCachedBundle, getOrBuildBundle, makeCancelSignal, cleanupRemotionTemp, warmupRemotionBrowser, closeRemotionBrowser } from './render.mjs';
 import { alignWhisperWithScript } from './scripts/align-captions.mjs';
+import Tiktok from '@tobyg74/tiktok-api-dl';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,7 +38,6 @@ let liveChain = Promise.resolve();
 const PORT = parseInt(process.env.PORT || config.webPort || '3100', 10);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const UPLOAD_HISTORY_PATH = path.join(__dirname, 'config', 'upload-history.json');
-
 function loadUploadHistory() {
   try {
     if (!fs.existsSync(UPLOAD_HISTORY_PATH)) return {};
@@ -60,6 +64,46 @@ function saveUploadHistoryEntry(filename, entry) {
   } catch (err) {
     console.warn('[UPLOAD HISTORY] Gagal menyimpan riwayat:', err.message);
   }
+}
+
+function removeUploadHistoryEntry(filename) {
+  if (!filename) return;
+  try {
+    const history = loadUploadHistory();
+    const baseName = path.basename(String(filename));
+    let removed = false;
+    for (const key of [filename, baseName]) {
+      if (Object.prototype.hasOwnProperty.call(history, key)) {
+        delete history[key];
+        removed = true;
+      }
+    }
+    if (removed) {
+      fs.writeFileSync(UPLOAD_HISTORY_PATH, JSON.stringify(history, null, 2), 'utf-8');
+    }
+  } catch (err) {
+    console.warn('[UPLOAD HISTORY] Gagal menghapus entri riwayat:', err.message);
+  }
+}
+
+async function unlinkFileWithRetry(filePath, retries = 5, delayMs = 150) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < retries; attempt++) {
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err && (err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'EACCES') && attempt < retries - 1) {
+        await new Promise(r => setTimeout(r, delayMs * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  if (lastErr) throw lastErr;
 }
 
 function syncBundlePublic() {
@@ -89,18 +133,19 @@ function safeReplaceFile(src, dest) {
 const broadcastSSE = broadcast;
 
 function resolvePublicFilePath(rel) {
-  const normalized = path.normalize(String(rel || '')).replace(/^(\.\.[\/\\])+/, '');
+  const rawRel = String(rel || '').replace(/\\/g, '/').replace(/^(\.\.\/)+/, '');
+  const normalized = path.normalize(rawRel).replace(/^(\.\.[\/\\])+/, '');
   let targetPath = path.resolve(PUBLIC_DIR, normalized);
   if (!targetPath.startsWith(PUBLIC_DIR)) {
     throw new Error('Akses di luar folder public ditolak');
   }
-  if (!fs.existsSync(targetPath)) {
+  const hasExplicitSubfolder = rawRel.includes('/');
+  if (!fs.existsSync(targetPath) && !hasExplicitSubfolder) {
     const baseName = path.basename(normalized);
     const fallback = path.resolve(PUBLIC_DIR, baseName);
     if (fallback.startsWith(PUBLIC_DIR) && fs.existsSync(fallback)) {
       targetPath = fallback;
     } else {
-      // Cari rekursif di subfolder public/ (misalnya public/products/<productId>/...)
       function searchDir(dir) {
         if (!fs.existsSync(dir)) return null;
         const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -124,30 +169,61 @@ function resolvePublicFilePath(rel) {
   return targetPath;
 }
 const OUT_DIR = path.join(__dirname, 'out');
+const OUT_FRAME_DIR = path.join(OUT_DIR, 'video-bingkai');
 const WEB_DIR = path.join(__dirname, 'web');
 const PRODUCTS_DIR = path.join(__dirname, 'products');
+const FRAME_PROJECTS_DIR = path.join(__dirname, 'products-frame');
+const FRAME_STUDIO_PUBLIC_DIR = path.join(PUBLIC_DIR, 'frame-studio');
+const FRAME_BACKGROUNDS_DIR = path.join(PUBLIC_DIR, 'frame-backgrounds');
 
 // Ensure essential directories exist
-for (const dir of [PUBLIC_DIR, OUT_DIR, WEB_DIR, PRODUCTS_DIR]) {
+for (const dir of [PUBLIC_DIR, OUT_DIR, OUT_FRAME_DIR, WEB_DIR, PRODUCTS_DIR, FRAME_PROJECTS_DIR, FRAME_STUDIO_PUBLIC_DIR, FRAME_BACKGROUNDS_DIR]) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
+function normalizeOutRelPath(relPath) {
+  const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const parts = clean.split('/').filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return path.basename(parts[0]);
+  if (parts.length === 2 && parts[0] === 'video-bingkai') {
+    return `video-bingkai/${path.basename(parts[1])}`;
+  }
+  return path.basename(parts[parts.length - 1]);
+}
+
+function resolveOutFilePath(relPath) {
+  const norm = normalizeOutRelPath(relPath);
+  if (!norm) return '';
+  const resolved = path.resolve(OUT_DIR, norm);
+  if (!resolved.startsWith(path.resolve(OUT_DIR))) return '';
+  return resolved;
+}
+
+function encodeOutUrlPath(relPath) {
+  return String(relPath || '').split('/').map(encodeURIComponent).join('/');
+}
+
 function cleanupOrphanedRenderFiles() {
-  try {
-    if (!fs.existsSync(OUT_DIR)) return;
-    const files = fs.readdirSync(OUT_DIR);
-    for (const f of files) {
-      if (f.includes('.remotion-in-progress')) {
-        try { fs.unlinkSync(path.join(OUT_DIR, f)); } catch (_) { }
+  for (const dir of [OUT_DIR, OUT_FRAME_DIR]) {
+    try {
+      if (!fs.existsSync(dir)) continue;
+      const files = fs.readdirSync(dir);
+      for (const f of files) {
+        if (f.includes('.remotion-in-progress')) {
+          try { fs.unlinkSync(path.join(dir, f)); } catch (_) { }
+        }
       }
-    }
-  } catch (_) { }
+    } catch (_) { }
+  }
 }
 cleanupOrphanedRenderFiles();
 
 // Global Render State
 const renderState = {
+  runId: 0,
   isRendering: false,
+  cancelled: false,
   cancelToken: null,
   cancelFn: null,
   activeProduct: null,
@@ -272,31 +348,36 @@ function resolveSupabaseCredentials() {
 }
 
 function parseRenderedVideoFilename(filename) {
-  const cleanTitle = String(filename || '').replace(/\.mp4$/i, '').trim();
+  const normalized = String(filename || '').replace(/\\/g, '/').trim();
+  const isFrameRel = normalized.toLowerCase().startsWith('video-bingkai/');
+  const baseName = normalized.split('/').pop() || normalized;
+  const cleanTitle = baseName.replace(/\.mp4$/i, '').trim();
 
-  let platformTarget = 'Multi-Platform';
-  const platformMatch = cleanTitle.match(/\((Multi-Platform|TikTok|Reels|Shopee[^)]*)\)\s*$/i);
+  let explicitPlatform = '';
+  const platformMatch = cleanTitle.match(/\((Multi-Platform|TikTok|Instagram|IG|Reels|Shopee[^)]*)\)\s*$/i);
   if (platformMatch && platformMatch[1]) {
-    platformTarget = platformMatch[1];
+    explicitPlatform = platformMatch[1];
   }
 
   const withoutPlatform = cleanTitle
-    .replace(/\s*\((Multi-Platform|TikTok|Reels|Shopee[^)]*)\)\s*$/i, '')
+    .replace(/\s*\((Multi-Platform|TikTok|Instagram|IG|Reels|Shopee[^)]*)\)\s*$/i, '')
     .trim();
 
   let variantKey = '';
-  const variantMatch = withoutPlatform.match(/\s+(v[12])$/i);
+  const variantMatch = withoutPlatform.match(/\s+(v\d+)$/i);
   if (variantMatch && variantMatch[1]) {
     variantKey = variantMatch[1].toLowerCase();
   }
 
-  const baseProductName = withoutPlatform.replace(/\s+v[12]$/i, '').trim();
+  const baseProductName = withoutPlatform.replace(/\s+v\d+$/i, '').trim();
 
   return {
     cleanTitle,
     baseProductName,
     variantKey,
-    platformTarget,
+    platformTarget: explicitPlatform || (isFrameRel ? 'Instagram' : 'TikTok'),
+    hasExplicitPlatform: Boolean(explicitPlatform),
+    isFrameRel,
   };
 }
 
@@ -304,67 +385,156 @@ function normalizeMatchKey(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+function extractDriveFolderId(folderUrl) {
+  const m = String(folderUrl || '').match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+  return m ? m[1] : '1PfohGzGpodBfZNutWbgZXSlryqu3Xw2D';
+}
+
+function resolveDriveFolderUrlForVideo(cfg, relPath, isFrameStudioHint = false) {
+  const isFrame = isFrameStudioHint || String(relPath || '').replace(/\\/g, '/').toLowerCase().startsWith('video-bingkai/');
+  if (isFrame) {
+    return cfg?.gdriveFrameFolderUrl || 'https://drive.google.com/drive/u/1/folders/1Z3WBix3FGLofx_jTjaT4OQDF4de7Cdo-';
+  }
+  return cfg?.gdriveFolderUrl || 'https://drive.google.com/drive/my-drive';
+}
+
 function buildAffiliateVideoRecordInput(targetFilename, uploadMeta = {}) {
   const cfg = loadConfig();
-  const parsed = parseRenderedVideoFilename(targetFilename);
+  let relPath = normalizeOutRelPath(targetFilename) || String(targetFilename || '').trim();
+  const baseCheckName = path.basename(relPath);
+  if (
+    relPath &&
+    !relPath.toLowerCase().startsWith('video-bingkai/') &&
+    fs.existsSync(path.join(OUT_FRAME_DIR, baseCheckName)) &&
+    !fs.existsSync(path.join(OUT_DIR, baseCheckName))
+  ) {
+    relPath = `video-bingkai/${baseCheckName}`;
+  }
+  const parsed = parseRenderedVideoFilename(relPath);
   const normBase = normalizeMatchKey(parsed.baseProductName);
 
   let matchedProd = null;
-  try {
-    const summaries = listProducts();
-    for (const item of summaries) {
-      let detail = null;
-      try {
-        detail = loadProduct(item.id);
-      } catch (_) {
-        continue;
+  if (normBase) {
+    try {
+      const summaries = listProducts();
+      const loadedList = [];
+      for (const item of summaries) {
+        try {
+          const detail = loadProduct(item.id);
+          if (detail) loadedList.push({ ...detail, id: detail.id || item.id });
+        } catch (_) { }
       }
-      if (!detail) continue;
-      const normDetailName = normalizeMatchKey(detail.name || item.name || '');
-      const normCustom = normalizeMatchKey(detail.customOutputName || '');
-      if (
-        (normDetailName && normDetailName === normBase) ||
-        (normCustom && normCustom === normBase) ||
-        (normDetailName && normBase.includes(normDetailName)) ||
-        (normDetailName && normDetailName.includes(normBase))
-      ) {
-        matchedProd = { ...detail, id: detail.id || item.id };
-        break;
+      for (const fItem of listFrameProjects()) {
+        try {
+          const fDetail = loadFrameProject(fItem.id);
+          if (fDetail) loadedList.push({ ...fDetail, studioMode: 'frame', id: fDetail.id || fItem.id });
+        } catch (_) { }
       }
-    }
-  } catch (_) { }
+      // Prioritas 1: kecocokan nama persis
+      matchedProd = loadedList.find(d => {
+        const n1 = normalizeMatchKey(d.name || '');
+        const n2 = normalizeMatchKey(d.customOutputName || '');
+        return (n1 && n1 === normBase) || (n2 && n2 === normBase);
+      }) || null;
+      // Prioritas 2: kecocokan substring bila nama minimal 4 karakter
+      if (!matchedProd && normBase.length >= 4) {
+        matchedProd = loadedList.find(d => {
+          const n1 = normalizeMatchKey(d.name || '');
+          return n1 && n1.length >= 4 && (normBase.includes(n1) || n1.includes(normBase));
+        }) || null;
+      }
+    } catch (_) { }
+  }
 
   const vKey = parsed.variantKey || 'v1';
   const variantObj = matchedProd?.variants?.[vKey] || null;
   const defaultWatermark = cfg.defaultWatermark || '@spillbyna | @inanikmatul01';
-  const defaultFolderUrl = cfg.gdriveFolderUrl || 'https://drive.google.com/drive/my-drive';
+  const isFrameStudio = parsed.isFrameRel || matchedProd?.studioMode === 'frame';
+  const defaultFolderUrl = resolveDriveFolderUrlForVideo(cfg, relPath, isFrameStudio);
+  const resolvedPlatformTarget =
+    uploadMeta.platformTarget ||
+    (parsed.hasExplicitPlatform
+      ? parsed.platformTarget
+      : (isFrameStudio ? 'Instagram' : 'TikTok'));
+  const isInstagramTarget = isFrameStudio || resolvedPlatformTarget.toLowerCase() === 'instagram';
 
-  const candidateCover = uploadMeta.coverFilename || `${parsed.cleanTitle}-cover.jpg`;
-  const hasLocalCover = fs.existsSync(path.join(OUT_DIR, candidateCover));
+  const baseRel = relPath.replace(/\.mp4$/i, '');
+  const candidateCoverRel = uploadMeta.coverFilename || `${baseRel}-cover.jpg`;
+  const candidateCoverPath = resolveOutFilePath(candidateCoverRel);
+  const hasLocalCover = Boolean(candidateCoverPath && fs.existsSync(candidateCoverPath));
 
   return {
-    title: parsed.cleanTitle,
+    title: isInstagramTarget ? (matchedProd?.name || parsed.baseProductName) : parsed.cleanTitle,
     product_name: matchedProd?.name || parsed.baseProductName,
-    variant_key: parsed.variantKey,
-    variant_title: variantObj?.title || '',
-    platform_target: parsed.platformTarget,
-    watermark_text: variantObj?.watermarkText || defaultWatermark,
+    variant_key: isInstagramTarget ? '' : parsed.variantKey,
+    variant_title: isInstagramTarget ? '' : (variantObj?.title || ''),
+    platform_target: resolvedPlatformTarget,
+    watermark_text: variantObj?.watermarkText || variantObj?.bottomWatermark || defaultWatermark,
     is_uploaded: false,
     gdrive_video_url: uploadMeta.url || '',
-    gdrive_thumbnail_url: uploadMeta.coverUrl || '',
+    gdrive_thumbnail_url: matchedProd?.productImageUrl || uploadMeta.coverUrl || '',
+    product_image_url: matchedProd?.productImageUrl || '',
     gdrive_caption_url: uploadMeta.captionUrl || '',
     gdrive_folder_url: uploadMeta.folderUrl || defaultFolderUrl,
     studio_product_id: matchedProd?.id || '',
-    studio_video_filename: targetFilename,
-    studio_cover_filename: (uploadMeta.coverUrl || hasLocalCover) ? candidateCover : '',
-    caption_notes: variantObj?.tiktokCaption || variantObj?.voiceOverScript || '',
+    studio_video_filename: relPath,
+    studio_cover_filename: (uploadMeta.coverUrl || hasLocalCover) ? candidateCoverRel : '',
+    caption_notes: variantObj?.tiktokCaption || variantObj?.voiceOverScript || variantObj?.hookText || '',
+    affiliate_url: Array.from(
+      new Set(
+        [
+          ...String(matchedProd?.affiliateUrl || '').split(/\r?\n|\|/),
+          String(matchedProd?.affiliateUrl2 || ''),
+        ]
+          .map(u => u.trim())
+          .filter(Boolean)
+      )
+    )
+      .slice(0, 2)
+      .join('\n'),
+    secondary_affiliate_url: Array.from(
+      new Set(
+        [
+          ...String(matchedProd?.secondaryAffiliateUrl || '').split(/\r?\n|\|/),
+          String(matchedProd?.secondaryAffiliateUrl2 || ''),
+        ]
+          .map(u => u.trim())
+          .filter(Boolean)
+      )
+    )
+      .slice(0, 2)
+      .join('\n'),
+    product_category: matchedProd?.productCategory || '',
+    product_price: matchedProd?.productPrice || '',
+    spill_id: matchedProd?.spillId || '',
     upload_date: null,
   };
 }
 
-function generateNextCatalogCode(existingItems) {
+function isInstagramCatalogRow(item) {
+  const plat = String(item?.platform_target || '').trim().toLowerCase();
+  const fname = String(item?.studio_video_filename || '').trim().toLowerCase();
+  return (
+    plat.includes('instagram') ||
+    plat.includes('reels') ||
+    /\big\b/.test(plat) ||
+    fname.startsWith('video-bingkai/')
+  );
+}
+
+function isDraftCatalogRow(item) {
+  return String(item?.platform_target || '').trim().toLowerCase() === 'draft';
+}
+
+function generateNextCatalogCode(existingItems, targetItem = null) {
+  const nonDraftItems = (existingItems || []).filter(it => !isDraftCatalogRow(it));
+  const wantInstagram = targetItem ? isInstagramCatalogRow(targetItem) : null;
+  const pool = wantInstagram === null
+    ? nonDraftItems
+    : nonDraftItems.filter(it => isInstagramCatalogRow(it) === wantInstagram);
+
   let maxNumber = 0;
-  for (const item of existingItems) {
+  for (const item of pool) {
     const match = String(item?.catalog_code || '').match(/(\d+)/);
     if (match) {
       const num = parseInt(match[1], 10);
@@ -467,16 +637,19 @@ async function upsertViaAffiliateWebApi(webBaseUrl, validEntries, logFn = append
 
     const catalogCode = savedRow?.catalog_code || '';
     const supabaseId = savedRow?.id || '';
+    const spillId = savedRow?.spill_id || '';
 
     saveUploadHistoryEntry(filename, {
       supabaseSynced: true,
       supabaseId,
       catalogCode,
+      spillId,
       supabaseSyncedAt: syncedAt,
     });
 
     if (typeof logFn === 'function') {
-      logFn(`[SUPABASE CLOUD] ${filename} tersimpan ke database via ${webHost}${catalogCode ? ` (${catalogCode})` : ''}.`);
+      const bioNote = spillId ? ` · Bio #${spillId}` : '';
+      logFn(`[SUPABASE CLOUD] ${filename} tersimpan via ${webHost}${catalogCode ? ` (${catalogCode}${bioNote})` : ''}.`);
     }
 
     results.push({
@@ -484,6 +657,7 @@ async function upsertViaAffiliateWebApi(webBaseUrl, validEntries, logFn = append
       action: 'synced',
       id: supabaseId,
       catalogCode,
+      spillId,
     });
   }
 
@@ -507,20 +681,96 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
   const creds = resolveSupabaseCredentials();
   const webBaseUrl = resolveAffiliateWebUrl();
 
-  // Jika kredensial lokal .env.local kosong/tertimpa, gunakan API produksi affiliate-ina.vercel.app secara otomatis
-  if (!creds.configured) {
-    if (!webBaseUrl) {
-      throw new Error('Kredensial Supabase maupun affiliateWebUrl belum dikonfigurasi.');
+  // Prioritaskan API produksi affiliate-ina.vercel.app agar sinkronisasi video + Spillbyna (public.spills) selalu jalan dalam 1 jalur
+  if (webBaseUrl) {
+    try {
+      return await upsertViaAffiliateWebApi(webBaseUrl, validEntries, logFn);
+    } catch (webErr) {
+      if (!creds.configured) throw webErr;
+      if (typeof logFn === 'function') {
+        logFn(`[SUPABASE FALLBACK] API ${webBaseUrl} gagal (${webErr.message}), mencoba direct Supabase...`);
+      }
     }
-    return upsertViaAffiliateWebApi(webBaseUrl, validEntries, logFn);
   }
 
-  const existingRows = await supabaseRestRequest(
-    creds,
-    'GET',
-    'affiliate_videos?select=*&order=created_at.desc'
-  );
+  if (!creds.configured) {
+    throw new Error('Kredensial Supabase maupun affiliateWebUrl belum dikonfigurasi.');
+  }
+
+  let existingRows;
+  try {
+    existingRows = await supabaseRestRequest(
+      creds,
+      'GET',
+      'affiliate_videos?select=*&order=created_at.desc'
+    );
+  } catch (supaErr) {
+    if (webBaseUrl) {
+      if (typeof logFn === 'function') {
+        logFn(`[SUPABASE FALLBACK] Direct Supabase gagal (${supaErr.message}), mencoba via ${webBaseUrl}...`);
+      }
+      return upsertViaAffiliateWebApi(webBaseUrl, validEntries, logFn);
+    }
+    throw supaErr;
+  }
   let workingItems = Array.isArray(existingRows) ? [...existingRows] : [];
+
+  async function syncSpillDirect(record, currentSpillId = '') {
+    const affUrl = String(record.affiliate_url || '').trim();
+    const curId = String(record.spill_id || currentSpillId || '').trim();
+    if (!affUrl) return curId;
+
+    const cleanTitle = String(record.product_name || record.title || 'Produk')
+      .replace(/\s+v\d+$/i, '')
+      .trim();
+    const shortNote = Array.from(String(record.caption_notes || '').replace(/\s+/g, ' ').trim())
+      .slice(0, 140)
+      .join('')
+      .trim();
+
+    const baseArgs = {
+      p_spill_id: curId || null,
+      p_title: cleanTitle,
+      p_note: shortNote,
+      p_category: String(record.product_category || '').trim() || null,
+      p_price: String(record.product_price || '').trim() || null,
+      p_shopee_url: affUrl,
+      p_image_url: String(record.gdrive_thumbnail_url || '').trim() || null,
+      p_is_published: false,
+    };
+    const secUrl = String(record.secondary_affiliate_url || '').trim() || null;
+
+    try {
+      const rpcRes = await supabaseRestRequest(
+        creds,
+        'POST',
+        'rpc/upsert_spill_from_catalog',
+        { ...baseArgs, p_secondary_url: secUrl }
+      );
+      return typeof rpcRes === 'string' && rpcRes.trim() ? rpcRes.trim() : curId;
+    } catch (rpcErr) {
+      if (String(rpcErr.message || '').includes('p_secondary_url')) {
+        try {
+          const fallbackRes = await supabaseRestRequest(
+            creds,
+            'POST',
+            'rpc/upsert_spill_from_catalog',
+            baseArgs
+          );
+          return typeof fallbackRes === 'string' && fallbackRes.trim() ? fallbackRes.trim() : curId;
+        } catch (fallbackErr) {
+          if (typeof logFn === 'function') {
+            logFn(`[SPILL SYNC WARN] ${fallbackErr.message}`);
+          }
+          return curId;
+        }
+      }
+      if (typeof logFn === 'function') {
+        logFn(`[SPILL SYNC WARN] ${rpcErr.message}`);
+      }
+      return curId;
+    }
+  }
 
   let insertedCount = 0;
   let updatedCount = 0;
@@ -529,11 +779,14 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
   for (const { filename, meta } of validEntries) {
     const incoming = buildAffiliateVideoRecordInput(filename, meta);
     const incomingFile = (incoming.studio_video_filename || '').toLowerCase();
+    const incomingBase = path.basename(incomingFile);
     const incomingDriveUrl = (incoming.gdrive_video_url || '').trim();
     const incomingTitle = (incoming.title || '').trim().toLowerCase();
 
     const existing = workingItems.find(item => {
-      if (incomingFile && item.studio_video_filename && String(item.studio_video_filename).toLowerCase() === incomingFile) {
+      if (isDraftCatalogRow(item)) return false;
+      const itemFile = String(item.studio_video_filename || '').toLowerCase();
+      if (incomingFile && itemFile && (itemFile === incomingFile || path.basename(itemFile) === incomingBase)) {
         return true;
       }
       if (incomingDriveUrl && item.gdrive_video_url && String(item.gdrive_video_url).trim() === incomingDriveUrl) {
@@ -545,6 +798,23 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
     const syncedAt = new Date().toISOString();
 
     if (existing) {
+      const mergedAffiliateUrl = (incoming.affiliate_url || existing.affiliate_url || '').trim();
+      const mergedSecondaryUrl = (incoming.secondary_affiliate_url || existing.secondary_affiliate_url || '').trim();
+      const syncedSpillId = await syncSpillDirect(
+        {
+          ...incoming,
+          product_name: incoming.product_name || existing.product_name || '',
+          title: incoming.title || existing.title || '',
+          affiliate_url: mergedAffiliateUrl,
+          secondary_affiliate_url: mergedSecondaryUrl,
+          product_category: incoming.product_category || existing.product_category || '',
+          product_price: incoming.product_price || existing.product_price || '',
+          gdrive_thumbnail_url: incoming.gdrive_thumbnail_url || existing.gdrive_thumbnail_url || '',
+          caption_notes: existing.caption_notes || incoming.caption_notes || '',
+        },
+        incoming.spill_id || existing.spill_id || ''
+      );
+
       const patch = {
         product_name: incoming.product_name || existing.product_name || '',
         variant_key: incoming.variant_key || existing.variant_key || '',
@@ -559,6 +829,11 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
         studio_video_filename: incoming.studio_video_filename || existing.studio_video_filename || '',
         studio_cover_filename: incoming.studio_cover_filename || existing.studio_cover_filename || '',
         caption_notes: existing.caption_notes || incoming.caption_notes || '',
+        affiliate_url: mergedAffiliateUrl,
+        secondary_affiliate_url: mergedSecondaryUrl,
+        product_category: incoming.product_category || existing.product_category || '',
+        product_price: incoming.product_price || existing.product_price || '',
+        spill_id: syncedSpillId || existing.spill_id || '',
         updated_at: syncedAt,
       };
 
@@ -572,15 +847,18 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
       workingItems = workingItems.map(it => (it.id === existing.id ? savedRow : it));
       updatedCount++;
 
+      const finalSpillId = savedRow.spill_id || syncedSpillId || existing.spill_id || '';
       saveUploadHistoryEntry(filename, {
         supabaseSynced: true,
         supabaseId: savedRow.id,
         catalogCode: savedRow.catalog_code || existing.catalog_code || '',
+        spillId: finalSpillId,
         supabaseSyncedAt: syncedAt,
       });
 
       if (typeof logFn === 'function') {
-        logFn(`[SUPABASE UPDATE] ${filename} diperbarui di affiliate_videos (${savedRow.catalog_code || existing.catalog_code}).`);
+        const bioNote = finalSpillId ? ` · Bio #${finalSpillId}` : '';
+        logFn(`[SUPABASE UPDATE] ${filename} diperbarui di affiliate_videos (${savedRow.catalog_code || existing.catalog_code}${bioNote}).`);
       }
 
       results.push({
@@ -588,11 +866,14 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
         action: 'updated',
         id: savedRow.id,
         catalogCode: savedRow.catalog_code || existing.catalog_code || '',
+        spillId: finalSpillId,
       });
     } else {
-      const catalogCode = generateNextCatalogCode(workingItems);
+      const catalogCode = generateNextCatalogCode(workingItems, incoming);
+      const syncedSpillId = await syncSpillDirect(incoming, incoming.spill_id || '');
       const insertPayload = {
         ...incoming,
+        spill_id: syncedSpillId || incoming.spill_id || '',
         catalog_code: catalogCode,
       };
 
@@ -606,15 +887,18 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
       workingItems = [savedRow, ...workingItems];
       insertedCount++;
 
+      const finalSpillId = savedRow.spill_id || syncedSpillId || '';
       saveUploadHistoryEntry(filename, {
         supabaseSynced: true,
         supabaseId: savedRow.id || '',
         catalogCode: savedRow.catalog_code || catalogCode,
+        spillId: finalSpillId,
         supabaseSyncedAt: syncedAt,
       });
 
       if (typeof logFn === 'function') {
-        logFn(`[SUPABASE INSERT] ${filename} ditambahkan ke affiliate_videos (${savedRow.catalog_code || catalogCode}).`);
+        const bioNote = finalSpillId ? ` · Bio #${finalSpillId}` : '';
+        logFn(`[SUPABASE INSERT] ${filename} ditambahkan ke affiliate_videos (${savedRow.catalog_code || catalogCode}${bioNote}).`);
       }
 
       results.push({
@@ -622,7 +906,68 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
         action: 'inserted',
         id: savedRow.id || '',
         catalogCode: savedRow.catalog_code || catalogCode,
+        spillId: finalSpillId,
       });
+    }
+
+    // Hapus otomatis baris Draft yang cocok jika video sudah ter-upload ke Google Drive
+    if (incomingDriveUrl && !isDraftCatalogRow(incoming)) {
+      const normName = (s) =>
+        String(s || '')
+          .replace(/\s+v\d+$/i, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim();
+      const slugName = (s) =>
+        String(s || '')
+          .replace(/\s+v\d+$/i, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '');
+      const extractUrls = (a, b) =>
+        [
+          ...String(a || '').split(/\r?\n|\|/),
+          ...String(b || '').split(/\r?\n|\|/),
+        ]
+          .map(u => u.trim().toLowerCase())
+          .filter(Boolean);
+
+      const targetName = normName(incoming.product_name || incoming.title);
+      const targetProdId = String(incoming.studio_product_id || '').trim().toLowerCase();
+      const targetUrls = new Set(
+        extractUrls(incoming.affiliate_url, incoming.secondary_affiliate_url)
+      );
+
+      const matchingDrafts = workingItems.filter(item => {
+        if (!isDraftCatalogRow(item)) return false;
+        const draftRawName = item.product_name || item.title;
+        const draftName = normName(draftRawName);
+        if (targetName && draftName && draftName === targetName) return true;
+        if (targetProdId && slugName(draftRawName) === targetProdId) return true;
+        if (targetUrls.size > 0) {
+          const draftUrls = extractUrls(item.affiliate_url, item.secondary_affiliate_url);
+          if (draftUrls.some(u => targetUrls.has(u))) return true;
+        }
+        return false;
+      });
+      for (const draftRow of matchingDrafts) {
+        try {
+          await supabaseRestRequest(
+            creds,
+            'DELETE',
+            `affiliate_videos?id=eq.${encodeURIComponent(draftRow.id)}`
+          );
+          workingItems = workingItems.filter(it => it.id !== draftRow.id);
+          if (typeof logFn === 'function') {
+            logFn(`[DRAFT CLEANUP] Draft ${draftRow.catalog_code || ''} (${draftRow.product_name || draftRow.title}) otomatis dihapus karena video sudah masuk Google Drive.`);
+          }
+        } catch (delErr) {
+          if (typeof logFn === 'function') {
+            logFn(`[DRAFT CLEANUP WARN] Gagal menghapus draft ${draftRow.catalog_code || draftRow.id}: ${delErr.message}`);
+          }
+        }
+      }
     }
   }
 
@@ -646,7 +991,9 @@ const fileWatcher = (() => {
   const watchTargets = [
     { dir: PUBLIC_DIR, scope: 'assets' },
     { dir: PRODUCTS_DIR, scope: 'products' },
+    { dir: FRAME_PROJECTS_DIR, scope: 'frame_projects' },
     { dir: OUT_DIR, scope: 'videos' },
+    { dir: OUT_FRAME_DIR, scope: 'videos' },
   ];
 
   let debounceTimer = null;
@@ -706,24 +1053,63 @@ const fileWatcher = (() => {
   return { notifyFileChange, watchers };
 })();
 
-// Serve static file with Range Request support for Video Scrubbing
+// Serve static file with full HTTP Range Request support (video + audio) & leak-free stream cleanup
 function serveStaticFile(req, res, filePath, contentType) {
-  if (!fs.existsSync(filePath)) {
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('File tidak ditemukan: ' + path.basename(filePath));
+  let stat;
+  try {
+    if (!fs.existsSync(filePath)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('File tidak ditemukan: ' + path.basename(filePath));
+      return;
+    }
+    stat = fs.statSync(filePath);
+    if (!stat.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bukan file reguler');
+      return;
+    }
+  } catch (_) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Gagal mengakses file');
     return;
   }
 
-  const stat = fs.statSync(filePath);
   const fileSize = stat.size;
   const range = req.headers.range;
+  const isStreamable = contentType.startsWith('video/') || contentType.startsWith('audio/');
 
-  if (range && contentType.startsWith('video/')) {
+  const pipeSafely = (stream) => {
+    const cleanup = () => {
+      if (!stream.destroyed) stream.destroy();
+    };
+    res.on('close', cleanup);
+    res.on('error', cleanup);
+    stream.on('error', () => {
+      cleanup();
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      }
+      try { res.end(); } catch (_) { }
+    });
+    stream.pipe(res);
+  };
+
+  if (range && isStreamable && fileSize > 0) {
     const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    let start = parts[0] ? parseInt(parts[0], 10) : NaN;
+    let end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    if (isNaN(start) && !isNaN(end)) {
+      start = Math.max(0, fileSize - end);
+      end = fileSize - 1;
+    }
+    if (isNaN(start) || isNaN(end) || start < 0 || start >= fileSize) {
+      res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+      res.end();
+      return;
+    }
+    end = Math.min(end, fileSize - 1);
+    if (end < start) end = start;
     const chunksize = end - start + 1;
-    const file = fs.createReadStream(filePath, { start, end });
 
     res.writeHead(206, {
       'Content-Range': `bytes ${start}-${end}/${fileSize}`,
@@ -731,30 +1117,54 @@ function serveStaticFile(req, res, filePath, contentType) {
       'Content-Length': chunksize,
       'Content-Type': contentType,
     });
-    file.pipe(res);
+    pipeSafely(fs.createReadStream(filePath, { start, end }));
   } else {
     res.writeHead(200, {
       'Content-Length': fileSize,
       'Content-Type': contentType,
       'Accept-Ranges': 'bytes',
     });
-    fs.createReadStream(filePath).pipe(res);
+    if (fileSize === 0) {
+      res.end();
+      return;
+    }
+    pipeSafely(fs.createReadStream(filePath));
   }
 }
 
 // HTTP Server
 const server = http.createServer(async (req, res) => {
-  const urlObj = new URL(req.url, `http://${req.headers.host}`);
-  const pathname = decodeURIComponent(urlObj.pathname);
+  let urlObj;
+  let pathname = '/';
+  try {
+    urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    try {
+      pathname = decodeURIComponent(urlObj.pathname);
+    } catch (_) {
+      pathname = urlObj.pathname;
+    }
+  } catch (_) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request URL');
+    return;
+  }
 
   // CORS headers
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Private-Network', 'true');
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     res.end();
+    return;
+  }
+
+  // 0. Health / Ping endpoint (for affiliate-list-video local studio detection)
+  if (pathname === '/api/ping' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ ok: true, app: 'tiktok-affiliate-remotion', port: PORT }));
     return;
   }
 
@@ -920,11 +1330,955 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 6. API: Get Available Assets in public/ (Mendukung filter productId)
+  // 5b. API: Frame Affiliate Studio Projects CRUD + Social Video Downloader (Mode 2)
+  if (pathname === '/api/frame-projects' && req.method === 'GET') {
+    try {
+      const list = listFrameProjects();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(list));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err.message }));
+    }
+    return;
+  }
+
+  if (pathname.startsWith('/api/frame-projects/') && req.method === 'GET') {
+    const id = pathname.replace('/api/frame-projects/', '');
+    try {
+      const proj = loadFrameProject(id);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(proj));
+    } catch (err) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err.message }));
+    }
+    return;
+  }
+
+  if (pathname.startsWith('/api/frame-projects/') && req.method === 'POST') {
+    const id = pathname.replace('/api/frame-projects/', '');
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      try {
+        const projectData = JSON.parse(body || '{}');
+        const saved = saveFrameProject(id, projectData);
+        appendLog(`[BINGKAI] Berhasil menyimpan proyek '${projectData.name || saved.id}' (${saved.filePath})`);
+        fileWatcher.notifyFileChange('frame_projects', saved.id);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, id: saved.id }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+    });
+    return;
+  }
+
+  if (pathname.startsWith('/api/frame-projects/') && req.method === 'DELETE') {
+    const id = pathname.replace('/api/frame-projects/', '');
+    const deleteAssets = urlObj.searchParams.get('deleteAssets') === 'true';
+    try {
+      const result = deleteFrameProject(id, deleteAssets);
+      appendLog(`[BINGKAI] Berhasil menghapus proyek bingkai '${id}'`);
+      fileWatcher.notifyFileChange('frame_projects', id);
+      if (deleteAssets) fileWatcher.notifyFileChange('assets', id);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err.message }));
+    }
+    return;
+  }
+
+  // 4c-0b. API: Buat Kit Gemini (Kolase 4 Frame PNG + Prompt Terisi Otomatis, Tanpa API Key)
+  if (pathname === '/api/frame/gemini-kit' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', async () => {
+      const sendJson = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      let tmpPng = '';
+      try {
+        const { videoSrc = '', productName = '', category = '', spillId = '' } = JSON.parse(body || '{}');
+        let imageDataUrl = '';
+
+        if (videoSrc) {
+          const inputPath = resolvePublicFilePath(videoSrc);
+          if (inputPath && fs.existsSync(inputPath)) {
+            const dur = getVideoDurationSec(videoSrc) || 10;
+            const fpsSample = Math.max(0.15, 4 / Math.max(1.5, dur));
+            tmpPng = path.join(os.tmpdir(), `gemini_collage_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.png`);
+            await new Promise((resolve, reject) => {
+              const ff = spawn('ffmpeg', [
+                '-y',
+                '-i', inputPath,
+                '-vf', `fps=${fpsSample.toFixed(4)},scale=420:-2,tile=2x2:padding=6:margin=6:color=black`,
+                '-frames:v', '1',
+                tmpPng,
+              ], { windowsHide: true });
+              let errBuf = '';
+              ff.stderr.on('data', d => { errBuf += d.toString(); });
+              ff.on('error', reject);
+              ff.on('close', code => {
+                if (code === 0 && fs.existsSync(tmpPng)) resolve();
+                else reject(new Error(errBuf.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`));
+              });
+            });
+            const buf = fs.readFileSync(tmpPng);
+            imageDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+          }
+        }
+
+        // Baca template prompt dari docs/prompt-gemini-hook-bingkai.md
+        const promptFilePath = path.join(__dirname, 'docs', 'prompt-gemini-hook-bingkai.md');
+        let promptText = '';
+        if (fs.existsSync(promptFilePath)) {
+          const md = fs.readFileSync(promptFilePath, 'utf8');
+          const m = md.match(/````text\r?\n([\s\S]*?)\r?\n````/);
+          promptText = m ? m[1].trim() : md.trim();
+        }
+        if (promptText) {
+          const cleanName = String(productName || '').trim();
+          const cleanCat = String(category || '').trim();
+          const cleanNo = String(spillId || '').trim();
+          promptText = promptText
+            .replace(/^Nama \/ detail produk:.*$/m, `Nama / detail produk: ${cleanName}`)
+            .replace(/^Kategori:.*$/m, `Kategori: ${cleanCat}`)
+            .replace(/^Nomor Bio \(opsional, mis\. 001\):.*$/m, `Nomor Bio (opsional, mis. 001): ${cleanNo}`);
+        }
+
+        sendJson(200, {
+          success: true,
+          imageDataUrl,
+          promptText,
+        });
+      } catch (err) {
+        sendJson(500, { error: `Gagal menyiapkan kit Gemini: ${err.message}` });
+      } finally {
+        if (tmpPng && fs.existsSync(tmpPng)) {
+          try { fs.unlinkSync(tmpPng); } catch (_) { }
+        }
+      }
+    });
+    return;
+  }
+
+  // 4c-0. API: Enhance / Upscale Video untuk Video Bingkai (FFmpeg HD Cepat & Real-ESRGAN AI Vulkan)
+  if (pathname === '/api/frame/enhance-video' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', async () => {
+      const sendJson = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      let tmpWorkDir = '';
+      try {
+        const { videoSrc, mode = 'fast' } = JSON.parse(body || '{}');
+        const cleanMode = mode === 'ai' ? 'ai' : 'fast';
+        const inputPath = resolvePublicFilePath(videoSrc);
+        if (!videoSrc || !inputPath || !fs.existsSync(inputPath)) {
+          sendJson(404, { error: 'File video sumber tidak ditemukan. Pilih atau unggah video terlebih dahulu.' });
+          return;
+        }
+
+        const startTime = Date.now();
+        const dirPath = path.dirname(inputPath);
+        const origBase = path.basename(inputPath, path.extname(inputPath))
+          .replace(/(_hd|_aihd)$/i, '');
+        const suffix = cleanMode === 'ai' ? '_aihd' : '_hd';
+        const outBaseName = `${origBase}${suffix}.mp4`;
+        const outFullPath = path.join(dirPath, outBaseName);
+        const tempOutFullPath = path.join(dirPath, `${origBase}${suffix}.${Date.now()}.tmp.mp4`);
+        const relOut = path.relative(PUBLIC_DIR, outFullPath).replace(/\\/g, '/');
+
+        // Probe metadata video sumber (lebar, tinggi, fps, durasi, audio)
+        const probeMeta = await new Promise((resolve) => {
+          execFile('ffprobe', [
+            '-v', 'error',
+            '-show_entries', 'stream=codec_type,width,height,r_frame_rate,duration:format=duration',
+            '-of', 'json',
+            inputPath,
+          ], { windowsHide: true }, (err, stdout) => {
+            if (err) return resolve({ width: 720, height: 1280, fps: '30', durationSec: 12, hasAudio: true });
+            try {
+              const parsed = JSON.parse(stdout || '{}');
+              const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+              const vStream = streams.find(s => s.codec_type === 'video') || {};
+              const hasAudio = streams.some(s => s.codec_type === 'audio');
+              let fpsStr = '30';
+              if (vStream.r_frame_rate && vStream.r_frame_rate.includes('/')) {
+                const [num, den] = vStream.r_frame_rate.split('/').map(Number);
+                if (num > 0 && den > 0) {
+                  const val = Math.min(60, Math.max(15, Math.round((num / den) * 100) / 100));
+                  fpsStr = String(val);
+                }
+              }
+              const durVal = Number(vStream.duration || parsed.format?.duration) || 12;
+              resolve({
+                width: Number(vStream.width) || 720,
+                height: Number(vStream.height) || 1280,
+                fps: fpsStr,
+                durationSec: durVal,
+                hasAudio,
+              });
+            } catch (_) {
+              resolve({ width: 720, height: 1280, fps: '30', durationSec: 12, hasAudio: true });
+            }
+          });
+        });
+
+        const emitEnhance = (percent, stage, message, extra = {}) => {
+          broadcast('frame_enhance_progress', {
+            videoSrc,
+            mode: cleanMode,
+            percent: Math.min(100, Math.max(0, Math.round(percent))),
+            stage,
+            message,
+            ...extra,
+          });
+        };
+
+        const runBin = (bin, args, cwdDir = __dirname) => new Promise((resolve, reject) => {
+          const child = spawn(bin, args, { cwd: cwdDir, windowsHide: true });
+          let errBuf = '';
+          child.stderr.on('data', d => { errBuf += d.toString(); });
+          child.on('error', reject);
+          child.on('close', code => {
+            if (code === 0) resolve();
+            else reject(new Error(errBuf.trim().split('\n').slice(-4).join(' | ') || `${bin} exited with code ${code}`));
+          });
+        });
+
+        const runFfmpegWithProgress = (args, estTotalFrames, basePct, spanPct, stage, labelPrefix) => new Promise((resolve, reject) => {
+          const ff = spawn('ffmpeg', args, { cwd: __dirname, windowsHide: true });
+          let errBuf = '';
+          let lastEmit = 0;
+          ff.stderr.on('data', chunk => {
+            const s = chunk.toString();
+            errBuf += s;
+            const m = s.match(/frame=\s*(\d+)/);
+            if (m && estTotalFrames > 0 && Date.now() - lastEmit > 250) {
+              lastEmit = Date.now();
+              const encF = Math.min(estTotalFrames, parseInt(m[1], 10) || 0);
+              const pct = basePct + (encF / estTotalFrames) * spanPct;
+              emitEnhance(pct, stage, `${labelPrefix}: ${encF} / ${estTotalFrames} frame`);
+            }
+          });
+          ff.on('error', reject);
+          ff.on('close', code => {
+            if (code === 0) resolve();
+            else reject(new Error(errBuf.trim().split('\n').slice(-4).join(' | ') || `ffmpeg exited ${code}`));
+          });
+        });
+
+        const buildAudioArgs = (mapAudioInput = false) => {
+          if (!probeMeta.hasAudio) return ['-an'];
+          const base = mapAudioInput ? ['-map', '1:a:0?'] : [];
+          return [...base, '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-c:a', 'aac', '-b:a', '192k'];
+        };
+
+        const runEncodeWithAmfFallback = async (prefixArgs, audioArgs, outputPath, progressCfg) => {
+          const commonTail = [
+            ...audioArgs,
+            '-pix_fmt', 'yuv420p',
+            '-colorspace', 'bt709',
+            '-color_primaries', 'bt709',
+            '-color_trc', 'bt709',
+            '-movflags', '+faststart',
+          ];
+          const amfArgs = [
+            ...prefixArgs,
+            '-c:v', 'h264_amf',
+            '-quality', 'quality',
+            '-qp_i', '18',
+            '-qp_p', '18',
+            ...commonTail,
+            outputPath,
+          ];
+          try {
+            await runFfmpegWithProgress(amfArgs, progressCfg.estFrames, progressCfg.basePct, progressCfg.spanPct, progressCfg.stage, progressCfg.label);
+          } catch (amfErr) {
+            appendLog(`[ENHANCE WARN] h264_amf fallback ke libx264 (${amfErr.message})`);
+            const x264Args = [
+              ...prefixArgs,
+              '-c:v', 'libx264',
+              '-crf', '17',
+              '-preset', 'fast',
+              ...commonTail,
+              outputPath,
+            ];
+            await runFfmpegWithProgress(x264Args, progressCfg.estFrames, progressCfg.basePct, progressCfg.spanPct, progressCfg.stage, progressCfg.label);
+          }
+        };
+
+        const runFastGpuShaderEnhance = async (reasonMsg) => {
+          const rawW = Number(probeMeta.width) || 720;
+          const rawH = Number(probeMeta.height) || 1280;
+          const targetW = rawW < 1080 ? 1080 : (rawW % 2 === 0 ? rawW : rawW - 1);
+          const rawScaledH = Math.round((rawH * targetW) / rawW);
+          const targetH = rawScaledH % 2 === 0 ? rawScaledH : rawScaledH - 1;
+          const fpsNum = parseFloat(probeMeta.fps) || 30;
+          const estFrames = Math.max(1, Math.round((probeMeta.durationSec || 12) * fpsNum));
+          const shaderRel = 'tools/shaders/FSRCNNX_x2_8-0-4-1.glsl';
+          const hasShader = fs.existsSync(path.join(__dirname, shaderRel));
+          const audioArgs = buildAudioArgs(false);
+
+          emitEnhance(10, 'upscale', reasonMsg);
+          if (hasShader && targetW > rawW) {
+            appendLog(`[ENHANCE GPU] FSRCNNX x2 Vulkan + AMF (${rawW}x${rawH} -> ${targetW}x${targetH}): ${videoSrc}`);
+            const shaderPrefix = [
+              '-y',
+              '-init_hw_device', 'vulkan=vk:0',
+              '-filter_hw_device', 'vk',
+              '-i', inputPath,
+              '-vf', `libplacebo=w=${targetW}:h=${targetH}:custom_shader_path=${shaderRel},cas=strength=0.22,eq=contrast=1.03:saturation=1.05,format=yuv420p`,
+            ];
+            try {
+              await runEncodeWithAmfFallback(shaderPrefix, audioArgs, tempOutFullPath, {
+                estFrames,
+                basePct: 12,
+                spanPct: 86,
+                stage: 'upscale',
+                label: 'GPU Shader FSRCNNX',
+              });
+              emitEnhance(100, 'done', 'HD Kilat GPU Shader selesai!');
+              return;
+            } catch (shaderErr) {
+              appendLog(`[ENHANCE WARN] libplacebo fallback ke FFmpeg CAS (${shaderErr.message})`);
+            }
+          }
+
+          appendLog(`[ENHANCE FAST] FFmpeg CAS + AMF (${rawW}x${rawH} -> ${targetW}x${targetH}): ${videoSrc}`);
+          const fastVf = [
+            'hqdn3d=1.2:1.2:4:4',
+            'cas=strength=0.40',
+            'eq=contrast=1.04:saturation=1.06:gamma=1.02',
+            `scale=${targetW}:${targetH}:flags=lanczos`,
+          ].join(',');
+          await runEncodeWithAmfFallback(['-y', '-i', inputPath, '-vf', fastVf], audioArgs, tempOutFullPath, {
+            estFrames,
+            basePct: 12,
+            spanPct: 86,
+            stage: 'upscale',
+            label: 'HD Kilat GPU Encode',
+          });
+          emitEnhance(100, 'done', 'HD Kilat selesai!');
+        };
+
+        const esrganExe = path.join(__dirname, 'tools', 'realesrgan', 'realesrgan-ncnn-vulkan.exe');
+        if (cleanMode === 'fast') {
+          await runFastGpuShaderEnhance('Menjalankan GPU Shader FSRCNNX + AMD AMF...');
+        } else if (probeMeta.width >= 960) {
+          appendLog(`[AI UPSCALE SKIP 4K] Sumber sudah ${probeMeta.width}px (>=960px), dialihkan ke GPU Shader + CAS untuk hasil cepat tanpa 4K berlebih.`);
+          await runFastGpuShaderEnhance('Sumber sudah HD, menjalankan GPU Shader 1080p kilat...');
+        } else {
+          if (!fs.existsSync(esrganExe)) {
+            sendJson(400, { error: 'Binary Real-ESRGAN Vulkan belum terpasang di tools/realesrgan/.' });
+            return;
+          }
+          const srcFps = parseFloat(probeMeta.fps) || 30;
+          const aiFps = Math.min(30, srcFps);
+          appendLog(`[AI UPSCALE] Real-ESRGAN 2x (-j 2:4:4, ${aiFps}fps) pada: ${videoSrc}`);
+          tmpWorkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'realesrgan-'));
+          const framesIn = path.join(tmpWorkDir, 'in');
+          const framesOut = path.join(tmpWorkDir, 'out');
+          fs.mkdirSync(framesIn, { recursive: true });
+          fs.mkdirSync(framesOut, { recursive: true });
+
+          // 1. Ekstrak frame video dibatasi maksimal 30fps (0% -> 10%)
+          emitEnhance(3, 'extract', 'Tahap 1/3 · Mengekstrak frame video...');
+          const extractArgs = ['-y', '-i', inputPath];
+          if (srcFps > 30.5) {
+            extractArgs.push('-vf', `fps=${aiFps}`);
+          }
+          extractArgs.push('-qscale:v', '2', path.join(framesIn, 'frame_%06d.jpg'));
+          await runBin('ffmpeg', extractArgs);
+
+          const totalFrames = Math.max(1, fs.readdirSync(framesIn).filter(f => f.endsWith('.jpg')).length);
+          emitEnhance(10, 'upscale', `Tahap 2/3 · AI Upscale GPU: 0 / ${totalFrames} frame (10%)`, {
+            doneFrames: 0,
+            totalFrames,
+          });
+
+          // 2. Upscale 2x Real-ESRGAN Vulkan (-j 2:4:4 untuk throughput RX 6600 lebih tinggi)
+          const upscaleStartMs = Date.now();
+          let pollTimer = setInterval(() => {
+            try {
+              const doneFrames = fs.readdirSync(framesOut).filter(f => f.endsWith('.jpg')).length;
+              const ratio = Math.min(1, doneFrames / totalFrames);
+              const pct = 10 + ratio * 78;
+              let etaText = '';
+              if (doneFrames >= 4 && ratio < 1) {
+                const elapsed = (Date.now() - upscaleStartMs) / 1000;
+                const remSec = Math.max(1, Math.round((elapsed / doneFrames) * (totalFrames - doneFrames)));
+                etaText = remSec >= 60
+                  ? ` · sisa ~${Math.floor(remSec / 60)}m ${remSec % 60}d`
+                  : ` · sisa ~${remSec}d`;
+              }
+              emitEnhance(
+                pct,
+                'upscale',
+                `Tahap 2/3 · AI Upscale GPU: ${doneFrames} / ${totalFrames} frame${etaText}`,
+                { doneFrames, totalFrames }
+              );
+            } catch (_) { }
+          }, 450);
+
+          try {
+            await runBin(esrganExe, [
+              '-i', framesIn,
+              '-o', framesOut,
+              '-n', 'realesr-animevideov3',
+              '-s', '2',
+              '-j', '2:4:4',
+              '-f', 'jpg',
+              '-g', '0',
+              '-m', path.join(path.dirname(esrganExe), 'models'),
+            ], path.dirname(esrganExe));
+          } finally {
+            clearInterval(pollTimer);
+          }
+
+          // 3. Gabungkan kembali frame AI HD + audio asli memakai GPU AMD AMF (88% -> 99%)
+          emitEnhance(89, 'encode', `Tahap 3/3 · Menyusun ${totalFrames} frame HD & audio via GPU...`, {
+            doneFrames: totalFrames,
+            totalFrames,
+          });
+          const vfReassemble = probeMeta.width * 2 > 1440
+            ? 'scale=1080:-2:flags=lanczos,eq=contrast=1.02:saturation=1.04'
+            : 'scale=trunc(iw/2)*2:trunc(ih/2)*2,eq=contrast=1.02:saturation=1.04';
+          const rePrefix = [
+            '-y',
+            '-framerate', String(aiFps),
+            '-i', path.join(framesOut, 'frame_%06d.jpg'),
+            '-i', inputPath,
+            '-map', '0:v:0',
+            '-vf', vfReassemble,
+          ];
+          const reAudio = [...buildAudioArgs(true), '-shortest'];
+          await runEncodeWithAmfFallback(rePrefix, reAudio, tempOutFullPath, {
+            estFrames: totalFrames,
+            basePct: 89,
+            spanPct: 10,
+            stage: 'encode',
+            label: 'Tahap 3/3 · Menyusun MP4 HD',
+          });
+          emitEnhance(100, 'done', 'AI Upscale selesai!');
+        }
+
+        // Ganti file tujuan secara atomik lalu hapus video sumber lama agar folder tetap bersih
+        if (fs.existsSync(outFullPath)) {
+          try { fs.unlinkSync(outFullPath); } catch (_) { }
+        }
+        fs.renameSync(tempOutFullPath, outFullPath);
+
+        if (path.resolve(inputPath) !== path.resolve(outFullPath) && fs.existsSync(inputPath)) {
+          try {
+            fs.unlinkSync(inputPath);
+            appendLog(`[CLEANUP] Video lama dihapus otomatis: ${videoSrc}`);
+          } catch (delErr) {
+            appendLog(`[CLEANUP WARN] Video lama gagal dihapus (${delErr.message})`);
+          }
+        }
+
+        const stat = fs.statSync(outFullPath);
+        const durationSec = getVideoDurationSec(relOut);
+        const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
+        syncBundlePublic();
+        fileWatcher.notifyFileChange('assets', relOut);
+        appendLog(`[ENHANCE SELESAI] ${relOut} (${(stat.size / (1024 * 1024)).toFixed(1)} MB) dalam ${elapsedSec}s.`);
+
+        sendJson(200, {
+          success: true,
+          filename: relOut,
+          displayName: outBaseName,
+          sizeMB: (stat.size / (1024 * 1024)).toFixed(1),
+          durationSec: durationSec ? Math.round(durationSec * 10) / 10 : null,
+          mode: cleanMode,
+          elapsedSec,
+        });
+      } catch (err) {
+        appendLog(`[ENHANCE ERROR] ${err.message}`);
+        sendJson(500, { error: `Gagal meningkatkan kualitas video: ${err.message}` });
+      } finally {
+        if (tmpWorkDir && fs.existsSync(tmpWorkDir)) {
+          try { fs.rmSync(tmpWorkDir, { recursive: true, force: true }); } catch (_) { }
+        }
+      }
+    });
+    return;
+  }
+
+  if (pathname === '/api/frame/download-url' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', async () => {
+      let responded = false;
+      const sendJsonOnce = (statusCode, payload) => {
+        if (responded) return;
+        responded = true;
+        res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(payload));
+      };
+
+      try {
+        const { url, projectId } = JSON.parse(body || '{}');
+        const cleanUrl = String(url || '').trim();
+        const safeFrameProjId = String(projectId || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '');
+        if (!cleanUrl) {
+          sendJsonOnce(400, { error: 'Tempel link video TikTok atau Instagram terlebih dahulu.' });
+          return;
+        }
+
+        let parsedUrl;
+        try {
+          parsedUrl = new URL(cleanUrl);
+        } catch (_) {
+          sendJsonOnce(400, { error: 'Format URL tidak valid. Pastikan diawali https://' });
+          return;
+        }
+
+        if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+          sendJsonOnce(400, { error: 'Hanya protokol HTTP/HTTPS yang didukung.' });
+          return;
+        }
+
+        const hostLower = (parsedUrl.hostname || '').toLowerCase();
+        const isPrivateHost =
+          hostLower === 'localhost' ||
+          hostLower === '::1' ||
+          hostLower.startsWith('127.') ||
+          hostLower.startsWith('10.') ||
+          hostLower.startsWith('192.168.') ||
+          hostLower.startsWith('169.254.') ||
+          hostLower.startsWith('0.') ||
+          /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostLower);
+
+        if (isPrivateHost) {
+          sendJsonOnce(403, { error: 'URL jaringan lokal tidak diizinkan.' });
+          return;
+        }
+
+        const targetFrameDir = safeFrameProjId
+          ? path.join(FRAME_STUDIO_PUBLIC_DIR, safeFrameProjId)
+          : FRAME_STUDIO_PUBLIC_DIR;
+        const targetRelPrefix = safeFrameProjId
+          ? `frame-studio/${safeFrameProjId}`
+          : 'frame-studio';
+
+        if (!fs.existsSync(targetFrameDir)) {
+          fs.mkdirSync(targetFrameDir, { recursive: true });
+        }
+
+        const isTikTok = hostLower.includes('tiktok.com');
+        const platformTag = isTikTok
+          ? 'tiktok'
+          : (hostLower.includes('instagram') ? 'ig' : 'social');
+        const stamp = Date.now();
+        const basePrefix = `${platformTag}_${stamp}`;
+
+        appendLog(`[DOWNLOAD] Mengambil video dari ${parsedUrl.hostname}...`);
+        broadcast('frame_download_progress', {
+          step: 'downloading',
+          percent: 10,
+          message: `Menghubungi ${parsedUrl.hostname}...`,
+        });
+
+        // Helper: Stream download URL langsung ke disk dengan progres SSE
+        const downloadDirectStreamToFile = async (mediaUrl, destPath) => {
+          const resolvedUrl = mediaUrl.startsWith('http')
+            ? mediaUrl
+            : new URL(mediaUrl, 'https://www.tikwm.com').toString();
+
+          const tryFetch = async (withReferer) => {
+            const headers = {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            };
+            if (withReferer) {
+              headers.Referer = resolvedUrl.includes('tikwm.com') ? 'https://www.tikwm.com/' : 'https://www.tiktok.com/';
+            }
+            return fetch(resolvedUrl, {
+              headers,
+              redirect: 'follow',
+              signal: AbortSignal.timeout(45000),
+            });
+          };
+
+          let dlRes = await tryFetch(true);
+          if (!dlRes.ok) {
+            dlRes = await tryFetch(false);
+          }
+          if (!dlRes.ok || !dlRes.body) {
+            throw new Error(`HTTP ${dlRes.status}`);
+          }
+
+          const totalBytes = parseInt(dlRes.headers.get('content-length') || '0', 10);
+          let receivedBytes = 0;
+          let lastPctSent = 0;
+          const fileStream = fs.createWriteStream(destPath);
+
+          try {
+            for await (const chunk of dlRes.body) {
+              receivedBytes += chunk.length;
+              if (!fileStream.write(chunk)) {
+                await new Promise(r => fileStream.once('drain', r));
+              }
+              if (totalBytes > 0) {
+                const pct = Math.min(92, Math.max(18, Math.round((receivedBytes / totalBytes) * 90)));
+                if (pct - lastPctSent >= 8) {
+                  lastPctSent = pct;
+                  broadcast('frame_download_progress', {
+                    step: 'downloading',
+                    percent: pct,
+                    message: `Mengunduh video (${pct}%)...`,
+                  });
+                }
+              }
+            }
+            await new Promise((resolve, reject) => {
+              fileStream.end(err => (err ? reject(err) : resolve()));
+            });
+          } catch (streamErr) {
+            fileStream.destroy();
+            try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) { }
+            throw streamErr;
+          }
+
+          const st = fs.statSync(destPath);
+          if (st.size < 10240) {
+            try { fs.unlinkSync(destPath); } catch (_) { }
+            throw new Error('Ukuran file video terlalu kecil / tidak valid');
+          }
+        };
+
+        // Helper: Pastikan codec video H.264 agar 100% tampil mulus di Chrome Live Preview & Remotion
+        const ensureH264Compatible = async (filePath) => {
+          const codec = await new Promise(resolve => {
+            const p = spawn('ffprobe', [
+              '-v', 'error',
+              '-select_streams', 'v:0',
+              '-show_entries', 'stream=codec_name',
+              '-of', 'default=noprint_wrappers=1:nokey=1',
+              filePath,
+            ], { windowsHide: true });
+            let out = '';
+            p.stdout.on('data', d => { out += d.toString(); });
+            p.on('close', () => resolve(out.trim().toLowerCase()));
+            p.on('error', () => resolve('h264'));
+          });
+
+          if (!codec || codec === 'h264') return;
+
+          appendLog(`[CODEC] Video memakai codec '${codec}'. Mengonversi cepat ke H.264 agar lancar di pratinjau & render...`);
+          broadcast('frame_download_progress', {
+            step: 'downloading',
+            percent: 95,
+            message: 'Menyesuaikan format video H.264...',
+          });
+
+          const h264Temp = `${filePath}.h264.mp4`;
+          const ok = await new Promise(resolve => {
+            const ff = spawn('ffmpeg', [
+              '-y', '-i', filePath,
+              '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p',
+              '-c:a', 'aac', '-b:a', '160k',
+              '-movflags', '+faststart',
+              h264Temp,
+            ], { windowsHide: true });
+            ff.on('close', c => resolve(c === 0 && fs.existsSync(h264Temp)));
+            ff.on('error', () => resolve(false));
+          });
+
+          if (ok) {
+            safeReplaceFile(h264Temp, filePath);
+          } else if (fs.existsSync(h264Temp)) {
+            try { fs.unlinkSync(h264Temp); } catch (_) { }
+          }
+        };
+
+        let savedFileName = null;
+        let videoCaptionTitle = '';
+
+        // KHUSUS TIKTOK (TERMASUK VIDEO KERANJANG KUNING / TIKTOK SHOP):
+        // Gunakan 4 mesin Node.js berurutan tanpa yt-dlp sama sekali:
+        // 1) Native Aweme Mobile Feed API (@tobyg74/tiktok-api-dl v1 - langsung dari IP lokal Indonesia)
+        // 2) MusicalDown HD (@tobyg74/tiktok-api-dl v3)
+        // 3) TikWM HD (dengan auto-retry bila terkena jeda 1 detik)
+        // 4) SSSTik (@tobyg74/tiktok-api-dl v2)
+        if (isTikTok) {
+          const targetDest = path.join(targetFrameDir, `${basePrefix}.mp4`);
+          const flattenUrls = (...items) => {
+            const list = [];
+            for (const it of items) {
+              if (!it) continue;
+              if (Array.isArray(it)) {
+                for (const sub of it) {
+                  if (typeof sub === 'string' && sub.trim()) list.push(sub.trim());
+                }
+              } else if (typeof it === 'string' && it.trim()) {
+                list.push(it.trim());
+              }
+            }
+            return [...new Set(list)];
+          };
+
+          const tryCandidateUrls = async (urls, engineName) => {
+            for (const u of urls) {
+              try {
+                await downloadDirectStreamToFile(u, targetDest);
+                appendLog(`[TIKTOK ${engineName}] Berhasil mengunduh stream video.`);
+                return true;
+              } catch (_) { }
+            }
+            return false;
+          };
+
+          let detectedImagePost = false;
+
+          // Mesin 1: Native Aweme Mobile Feed (v1) - Paling tahan terhadap video Keranjang Kuning Indonesia
+          try {
+            broadcast('frame_download_progress', {
+              step: 'downloading',
+              percent: 14,
+              message: 'Mengekstrak stream asli TikTok (Mesin 1 - Aweme Feed)...',
+            });
+            const rV1 = await Tiktok.Downloader(cleanUrl, { version: 'v1' });
+            if (rV1?.status === 'success' && rV1.result) {
+              if (rV1.result.type === 'image') {
+                detectedImagePost = true;
+              } else {
+                videoCaptionTitle = String(rV1.result.desc || '').trim();
+                const urls = flattenUrls(rV1.result.video?.playAddr, rV1.result.video?.downloadAddr);
+                if (await tryCandidateUrls(urls, 'v1-Aweme')) {
+                  savedFileName = `${basePrefix}.mp4`;
+                }
+              }
+            }
+          } catch (e1) {
+            appendLog(`[TIKTOK v1 WARN] ${e1.message}`);
+          }
+
+          if (detectedImagePost) {
+            const msg = 'Link TikTok tersebut berupa slide foto (bukan video). Silakan tempel link postingan video TikTok.';
+            broadcast('frame_download_progress', { step: 'error', percent: 0, message: msg });
+            sendJsonOnce(422, { error: msg });
+            return;
+          }
+
+          // Mesin 2: MusicalDown HD (v3)
+          if (!savedFileName) {
+            try {
+              broadcast('frame_download_progress', {
+                step: 'downloading',
+                percent: 22,
+                message: 'Mencoba ekstraktor cadangan (Mesin 2 - MusicalDown HD)...',
+              });
+              const rV3 = await Tiktok.Downloader(cleanUrl, { version: 'v3' });
+              if (rV3?.status === 'success' && rV3.result) {
+                if (!videoCaptionTitle) videoCaptionTitle = String(rV3.result.desc || '').trim();
+                const urls = flattenUrls(rV3.result.videoHD, rV3.result.videoSD, rV3.result.videoWatermark);
+                if (await tryCandidateUrls(urls, 'v3-MusicalDown')) {
+                  savedFileName = `${basePrefix}.mp4`;
+                }
+              }
+            } catch (e3) {
+              appendLog(`[TIKTOK v3 WARN] ${e3.message}`);
+            }
+          }
+
+          // Mesin 3: TikWM API (dengan retry otomatis jika terkena batas 1 req/detik)
+          if (!savedFileName) {
+            try {
+              broadcast('frame_download_progress', {
+                step: 'downloading',
+                percent: 28,
+                message: 'Mencoba ekstraktor cadangan (Mesin 3 - TikWM HD)...',
+              });
+              const fetchTikWm = async () => {
+                const apiRes = await fetch('https://www.tikwm.com/api/', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                    'Accept': 'application/json',
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36',
+                  },
+                  body: new URLSearchParams({ url: cleanUrl, hd: '1' }).toString(),
+                  signal: AbortSignal.timeout(15000),
+                });
+                return apiRes.json();
+              };
+              let apiJson = await fetchTikWm();
+              if (apiJson && apiJson.code === -1 && /limit/i.test(String(apiJson.msg || ''))) {
+                await new Promise(r => setTimeout(r, 1250));
+                apiJson = await fetchTikWm();
+              }
+              if (apiJson && apiJson.code === 0 && apiJson.data) {
+                if (!videoCaptionTitle) videoCaptionTitle = String(apiJson.data.title || '').trim();
+                const urls = flattenUrls(apiJson.data.hdplay, apiJson.data.play, apiJson.data.wmplay);
+                if (await tryCandidateUrls(urls, 'TikWM')) {
+                  savedFileName = `${basePrefix}.mp4`;
+                }
+              }
+            } catch (eTw) {
+              appendLog(`[TIKTOK TikWM WARN] ${eTw.message}`);
+            }
+          }
+
+          // Mesin 4: SSSTik (v2)
+          if (!savedFileName) {
+            try {
+              broadcast('frame_download_progress', {
+                step: 'downloading',
+                percent: 34,
+                message: 'Mencoba ekstraktor cadangan (Mesin 4 - SSSTik)...',
+              });
+              const rV2 = await Tiktok.Downloader(cleanUrl, { version: 'v2' });
+              if (rV2?.status === 'success' && rV2.result) {
+                if (!videoCaptionTitle) videoCaptionTitle = String(rV2.result.desc || '').trim();
+                const urls = flattenUrls(rV2.result.video?.playAddr);
+                if (await tryCandidateUrls(urls, 'v2-SSSTik')) {
+                  savedFileName = `${basePrefix}.mp4`;
+                }
+              }
+            } catch (e2) {
+              appendLog(`[TIKTOK v2 WARN] ${e2.message}`);
+            }
+          }
+
+          if (!savedFileName) {
+            const msg = 'Keempat mesin ekstraktor TikTok belum berhasil mengambil video ini (kemungkinan video diprivat atau dibatasi kreator). Silakan unggah file MP4 manual.';
+            appendLog(`[TIKTOK ERROR] ${msg}`);
+            broadcast('frame_download_progress', { step: 'error', percent: 0, message: msg });
+            sendJsonOnce(422, { error: msg });
+            return;
+          }
+        }
+
+        // KHUSUS NON-TIKTOK (Instagram Reels, dll.)
+        if (!savedFileName && !isTikTok) {
+          const outTemplate = path.join(targetFrameDir, `${basePrefix}.%(ext)s`);
+          const runYtDlpAttempt = (extraArgs = []) => new Promise(resolve => {
+            const ytdlpArgs = [
+              '--no-playlist',
+              '--no-warnings',
+              '--newline',
+              ...extraArgs,
+              '-f',
+              'mp4/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+              '--merge-output-format',
+              'mp4',
+              '-o',
+              outTemplate,
+              cleanUrl,
+            ];
+            const child = spawn('yt-dlp', ytdlpArgs, { cwd: __dirname, windowsHide: true });
+            let errText = '';
+            const timer = setTimeout(() => {
+              try { child.kill(); } catch (_) { }
+              resolve({ code: -1, errText: 'Timeout 90 detik' });
+            }, 90000);
+
+            child.stdout.on('data', chunk => {
+              for (const rawLine of chunk.toString().split(/\r?\n/)) {
+                const pctMatch = rawLine.match(/(\d+(?:\.\d+)?)%/);
+                if (pctMatch) {
+                  const pct = Math.min(92, Math.max(15, Math.round(parseFloat(pctMatch[1]))));
+                  broadcast('frame_download_progress', {
+                    step: 'downloading',
+                    percent: pct,
+                    message: `Mengunduh video (${pct}%)...`,
+                  });
+                }
+              }
+            });
+            child.stderr.on('data', d => { errText += d.toString(); });
+            child.on('error', e => {
+              clearTimeout(timer);
+              resolve({ code: -1, errText: e.message });
+            });
+            child.on('close', code => {
+              clearTimeout(timer);
+              const found = fs.existsSync(targetFrameDir)
+                ? fs.readdirSync(targetFrameDir).find(
+                  f => f.startsWith(basePrefix) && !f.endsWith('.part') && !f.endsWith('.ytdl')
+                )
+                : null;
+              resolve({ code, found, errText });
+            });
+          });
+
+          let attempt = await runYtDlpAttempt();
+          if ((!attempt.found || attempt.code !== 0) && hostLower.includes('instagram')) {
+            // Coba sekali lagi dengan sesi browser lokal bila IG meminta cookie publik
+            attempt = await runYtDlpAttempt(['--cookies-from-browser', 'edge']);
+          }
+
+          if (attempt.found && attempt.code === 0) {
+            savedFileName = attempt.found;
+          } else {
+            const cleanErr = String(attempt.errText || '').trim().split(/\r?\n/).pop() || 'Link tidak dapat diakses';
+            const msg = `Gagal mengambil video dari link tersebut (${cleanErr.slice(0, 140)}). Pastikan link publik atau unggah file MP4 manual.`;
+            appendLog(`[DOWNLOAD ERROR] ${msg}`);
+            broadcast('frame_download_progress', { step: 'error', percent: 0, message: msg });
+            sendJsonOnce(422, { error: msg });
+            return;
+          }
+        }
+
+        const fullSavedPath = path.join(targetFrameDir, savedFileName);
+        await ensureH264Compatible(fullSavedPath);
+
+        const stat = fs.statSync(fullSavedPath);
+        const sizeMB = (stat.size / (1024 * 1024)).toFixed(1);
+        const relPath = `${targetRelPrefix}/${savedFileName}`;
+        const durationSec = getVideoDurationSec(relPath) || 12;
+
+        syncSingleFileToCachedBundle(relPath);
+        fileWatcher.notifyFileChange('assets', relPath);
+        appendLog(`[DOWNLOAD SUKSES] Video tersimpan ke public/${relPath} (${sizeMB} MB · ${durationSec.toFixed(1)}s)`);
+        broadcast('frame_download_progress', {
+          step: 'done',
+          percent: 100,
+          filename: relPath,
+          message: `Berhasil diambil tanpa watermark (${sizeMB} MB · ${durationSec.toFixed(1)}s)`,
+        });
+
+        sendJsonOnce(200, {
+          success: true,
+          filename: relPath,
+          sizeMB,
+          durationSec: Math.round(durationSec * 10) / 10,
+          title: videoCaptionTitle,
+        });
+      } catch (err) {
+        sendJsonOnce(500, { error: err.message });
+      }
+    });
+    return;
+  }
+
+  // 6. API: Get Available Assets in public/ (Terisolasi penuh antara Mode 1 productId vs Mode 2 frameProjectId)
   if (pathname === '/api/assets' && req.method === 'GET') {
     try {
       const productId = urlObj.searchParams.get('productId') || '';
       const safeProductId = productId.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+      const isFrameModeQuery = urlObj.searchParams.has('frameProjectId');
+      const frameProjectId = urlObj.searchParams.get('frameProjectId') || '';
+      const safeFrameProjectId = frameProjectId
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '');
 
       const voiceOvers = [];
       const videos = [];
@@ -943,7 +2297,7 @@ const server = http.createServer(async (req, res) => {
           const relName = relPrefix ? `${relPrefix}/${f}` : f;
           const ext = path.extname(f).toLowerCase();
 
-          if (ext === '.mp3' || ext === '.wav') {
+          if (ext === '.mp3' || ext === '.wav' || ext === '.m4a' || ext === '.aac') {
             const jsonName = relName.replace(/\.[^/.]+$/, '.json');
             const jsonPath = path.join(PUBLIC_DIR, jsonName);
             let wordsCount = 0;
@@ -953,12 +2307,14 @@ const server = http.createServer(async (req, res) => {
                 if (Array.isArray(data)) wordsCount = data.length;
               } catch { }
             }
+            const voDur = getVideoDurationSec(relName);
             voiceOvers.push({
               name: relName,
               displayName: scopeLabel ? `[${scopeLabel}] ${f}` : f,
               scope: scopeLabel || 'global',
               wordsCount,
               hasTranscript: fs.existsSync(jsonPath),
+              durationSec: voDur ? Math.round(voDur * 10) / 10 : null,
             });
           } else if (ext === '.mp4' || ext === '.mov') {
             const dur = getVideoDurationSec(relName);
@@ -984,14 +2340,63 @@ const server = http.createServer(async (req, res) => {
         }
       };
 
-      // 1. Scan folder khusus produk jika productId diberikan
-      if (safeProductId) {
-        const productDir = path.join(PUBLIC_DIR, 'products', safeProductId);
-        scanDir(productDir, `products/${safeProductId}`, 'Produk');
+      if (isFrameModeQuery) {
+        // MODE 2 (Video Bingkai):
+        // - Video utama tetap terisolasi per proyek (frame-studio/<id>/) agar tidak tercampur produk lain
+        // - Foto Background Sendiri bersifat BERSAMA untuk seluruh proyek (frame-backgrounds/ + foto lama di frame-studio/*/)
+        if (safeFrameProjectId) {
+          const frameProjDir = path.join(FRAME_STUDIO_PUBLIC_DIR, safeFrameProjectId);
+          scanDir(frameProjDir, `frame-studio/${safeFrameProjectId}`, '');
+        }
+        const seenImgNames = new Set(images.map(i => i.name));
+        const collectSharedBgImages = (dirPath, relPrefix) => {
+          if (!fs.existsSync(dirPath)) return;
+          for (const f of fs.readdirSync(dirPath)) {
+            const fullPath = path.join(dirPath, f);
+            try {
+              if (fs.statSync(fullPath).isDirectory()) continue;
+            } catch (_) { continue; }
+            if (!/\.(jpe?g|png|webp)$/i.test(f)) continue;
+            const relName = `${relPrefix}/${f}`;
+            if (seenImgNames.has(relName)) continue;
+            seenImgNames.add(relName);
+            images.push({ name: relName, displayName: f, scope: 'shared-bg' });
+          }
+        };
+        // 1) Folder background bersama baru (public/frame-backgrounds/)
+        collectSharedBgImages(FRAME_BACKGROUNDS_DIR, 'frame-backgrounds');
+        // 2) Foto background lama yang sudah terlanjur diupload di folder proyek lain (public/frame-studio/*/)
+        if (fs.existsSync(FRAME_STUDIO_PUBLIC_DIR)) {
+          for (const sub of fs.readdirSync(FRAME_STUDIO_PUBLIC_DIR)) {
+            const subPath = path.join(FRAME_STUDIO_PUBLIC_DIR, sub);
+            try {
+              if (fs.statSync(subPath).isDirectory()) {
+                collectSharedBgImages(subPath, `frame-studio/${sub}`);
+              }
+            } catch (_) { }
+          }
+        }
+      } else {
+        // MODE 1 (Video Review 4 Babak): Scan folder khusus produk + aset umum root public/
+        if (safeProductId) {
+          const productDir = path.join(PUBLIC_DIR, 'products', safeProductId);
+          scanDir(productDir, `products/${safeProductId}`, 'Produk');
+        }
+        scanDir(PUBLIC_DIR, '', safeProductId ? 'Umum' : '');
       }
 
-      // 2. Scan root public/ (aset umum / legacy)
-      scanDir(PUBLIC_DIR, '', safeProductId ? 'Umum' : '');
+      // 2b. Scan preset tekstur background di public/backgrounds/
+      const backgrounds = [];
+      const bgDir = path.join(PUBLIC_DIR, 'backgrounds');
+      if (fs.existsSync(bgDir)) {
+        try {
+          for (const bf of fs.readdirSync(bgDir)) {
+            if (/\.(jpe?g|png|webp)$/i.test(bf)) {
+              backgrounds.push({ name: `backgrounds/${bf}`, displayName: bf });
+            }
+          }
+        } catch { }
+      }
 
       // Scan BGM files (in public/ or public/bgm/)
       const bgms = [];
@@ -1012,7 +2417,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ voiceOvers, videos, transcripts, bgms, images }));
+      res.end(JSON.stringify({ voiceOvers, videos, transcripts, bgms, images, backgrounds }));
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: err.message }));
@@ -1020,16 +2425,39 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 7. API: Upload File (Mendukung upload ke folder produk: public/products/<productId>/)
+  // 7. API: Upload File (Terisolasi penuh per produk Mode 1 atau per proyek Mode 2 frame-studio/<frameProjectId>)
   if (pathname === '/api/upload' && req.method === 'POST') {
     const rawFilename = urlObj.searchParams.get('filename') || 'upload.mp4';
     const productId = urlObj.searchParams.get('productId') || '';
+    const customFolder = urlObj.searchParams.get('folder') || '';
+    const frameProjectId = urlObj.searchParams.get('frameProjectId') || '';
+    const safeFrameProjId = frameProjectId
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
     const safeFilename = path.basename(rawFilename).replace(/[^\w.-]/g, '_');
 
     let targetDir = PUBLIC_DIR;
     let relPath = safeFilename;
 
-    if (productId) {
+    if (customFolder === 'frame-backgrounds') {
+      targetDir = FRAME_BACKGROUNDS_DIR;
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+      relPath = `frame-backgrounds/${safeFilename}`;
+    } else if (customFolder === 'frame-studio') {
+      targetDir = safeFrameProjId
+        ? path.join(FRAME_STUDIO_PUBLIC_DIR, safeFrameProjId)
+        : FRAME_STUDIO_PUBLIC_DIR;
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+      relPath = safeFrameProjId
+        ? `frame-studio/${safeFrameProjId}/${safeFilename}`
+        : `frame-studio/${safeFilename}`;
+    } else if (productId) {
       const safeProductId = productId.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
       targetDir = path.join(PUBLIC_DIR, 'products', safeProductId);
       if (!fs.existsSync(targetDir)) {
@@ -1126,15 +2554,24 @@ const server = http.createServer(async (req, res) => {
           }
         });
 
+        child.on('error', err => {
+          appendLog(`[WHISPER ERROR] Gagal menjalankan transkripsi: ${err.message}`);
+          broadcast('transcribe-error', { filename: relFilename, error: err.message });
+        });
+
         child.on('close', code => {
           const jsonFile = relFilename.replace(/\.[^/.]+$/, '.json');
           const jsonPath = path.join(path.dirname(inputPath), path.basename(jsonFile));
-          let wordsCount = 0;
-          if (fs.existsSync(jsonPath)) {
-            try {
-              wordsCount = JSON.parse(fs.readFileSync(jsonPath, 'utf8')).length;
-            } catch { }
+          if (code !== 0 || !fs.existsSync(jsonPath)) {
+            const msg = `Proses Whisper berhenti dengan kode ${code}`;
+            appendLog(`[WHISPER ERROR] ${msg}`);
+            broadcast('transcribe-error', { filename: relFilename, error: msg });
+            return;
           }
+          let wordsCount = 0;
+          try {
+            wordsCount = JSON.parse(fs.readFileSync(jsonPath, 'utf8')).length;
+          } catch { }
           appendLog(`[WHISPER] Transkripsi selesai (code ${code}). Kata tersinkron: ${wordsCount}`);
           syncBundlePublic();
           broadcast('transcribe-done', { filename: relFilename, jsonFile, wordsCount });
@@ -1173,7 +2610,7 @@ const server = http.createServer(async (req, res) => {
 
         const oldDuration = getVideoDurationSec(relFilename) || 0;
         const ext = path.extname(inputPath) || '.mp3';
-        const tempPath = path.join(path.dirname(inputPath), `_trim_${Date.now()}${ext}`);
+        const tempPath = path.join(os.tmpdir(), `trim_vo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`);
 
         appendLog(`[AUDIO-TRIM] Memotong jeda napas pada public/${relFilename} (durasi awal: ${oldDuration.toFixed(1)}s)...`);
 
@@ -1186,18 +2623,34 @@ const server = http.createServer(async (req, res) => {
         let errLog = '';
         child.stderr.on('data', d => { errLog += d.toString(); });
 
+        child.on('error', err => {
+          try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch (_) { }
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: `Gagal menjalankan FFmpeg: ${err.message}` }));
+          }
+        });
+
         child.on('close', code => {
           if (code !== 0 || !fs.existsSync(tempPath)) {
             try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch (_) { }
             appendLog(`[ERROR] Gagal memotong jeda napas: code ${code}`);
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: `FFmpeg gagal (code ${code}): ${errLog.slice(-200)}` }));
+            if (!res.headersSent) {
+              res.writeHead(500, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: `FFmpeg gagal (code ${code}): ${errLog.slice(-200)}` }));
+            }
             return;
           }
 
           const replaced = safeReplaceFile(tempPath, inputPath);
+          try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch (_) { }
           if (!replaced) {
-            appendLog(`[WARN] Tidak dapat menimpa file audio (mungkin sedang dibuka oleh pemutar musik).`);
+            appendLog(`[WARN] Tidak dapat menimpa file audio karena sedang dikunci proses lain.`);
+            if (!res.headersSent) {
+              res.writeHead(409, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'File audio sedang dipakai pemutar. Hentikan pemutaran lalu coba lagi.' }));
+            }
+            return;
           }
           syncBundlePublic();
           const newDuration = getVideoDurationSec(relFilename) || oldDuration;
@@ -1260,11 +2713,12 @@ const server = http.createServer(async (req, res) => {
               const oldDur = getVideoDurationSec(relFilename);
               if (oldDur > 0) {
                 appendLog(`[SMART-VO 1/3] Memotong jeda napas (${oldDur.toFixed(1)}s)...`);
-                const ext = path.extname(inputPath);
-                const tempPath = inputPath.replace(new RegExp(`\\${ext}$`), `.smart-trimmed${ext}`);
+                const ext = (path.extname(inputPath) || '.mp3').toLowerCase();
+                const tempPath = path.join(os.tmpdir(), `smart_trim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`);
                 await new Promise(resolve => {
                   const filter = 'silenceremove=start_periods=1:start_duration=0.08:start_threshold=-45dB:detection=peak,areverse,silenceremove=start_periods=1:start_duration=0.08:start_threshold=-45dB:detection=peak,areverse';
-                  const child = spawn('ffmpeg', ['-y', '-i', inputPath, '-af', filter, '-c:a', 'libmp3lame', '-q:a', '2', tempPath], {
+                  const codecArgs = ext === '.wav' ? ['-c:a', 'pcm_s16le'] : ext === '.m4a' || ext === '.aac' ? ['-c:a', 'aac', '-b:a', '192k'] : ['-c:a', 'libmp3lame', '-q:a', '2'];
+                  const child = spawn('ffmpeg', ['-y', '-i', inputPath, '-af', filter, ...codecArgs, tempPath], {
                     windowsHide: true
                   });
                   const timer = setTimeout(() => {
@@ -1289,15 +2743,15 @@ const server = http.createServer(async (req, res) => {
                         } else {
                           syncBundlePublic();
                           const newDur = getVideoDurationSec(relFilename) || oldDur;
-                          appendLog(`[SMART-VO 1/3] Jeda napas dipotong: ${oldDur.toFixed(1)}s → ${newDur.toFixed(1)}s`);
+                          appendLog(`[SMART-VO 1/3] Jeda napas dipotong: ${oldDur.toFixed(1)}s -> ${newDur.toFixed(1)}s`);
                         }
                       } else {
-                        try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch (_) { }
                         appendLog(`[SMART-VO 1/3] Lewati potong napas (FFmpeg kode ${code})`);
                       }
                     } catch (e) {
                       appendLog(`[WARN] Potong napas gagal: ${e.message}`);
                     } finally {
+                      try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch (_) { }
                       resolve();
                     }
                   });
@@ -1314,10 +2768,9 @@ const server = http.createServer(async (req, res) => {
                 windowsHide: true
               });
               const timer = setTimeout(() => {
-                appendLog(`[WARN] Whisper AI melebihi batas waktu 120s.`);
                 try { child.kill(); } catch (_) { }
-                resolve();
-              }, 120000);
+                reject(new Error('Whisper AI melebihi batas waktu 300 detik.'));
+              }, 300000);
 
               child.stdout.on('data', chunk => {
                 for (const l of chunk.toString().split('\n')) {
@@ -1333,8 +2786,7 @@ const server = http.createServer(async (req, res) => {
               });
               child.on('error', err => {
                 clearTimeout(timer);
-                appendLog(`[ERROR] Gagal memanggil Whisper: ${err.message}`);
-                resolve();
+                reject(new Error(`Gagal memanggil Whisper: ${err.message}`));
               });
               child.on('close', code => {
                 clearTimeout(timer);
@@ -1343,11 +2795,11 @@ const server = http.createServer(async (req, res) => {
               });
             });
 
-            // Cari file JSON hasil transcribe
-            let baseName = path.basename(inputPath).replace(/\.[^/.]+$/, '');
-            let jsonPath = path.join(path.dirname(inputPath), `${baseName}.json`);
+            // Cari file JSON hasil transcribe khusus di folder yang sama dengan audio sumber
+            const baseName = path.basename(inputPath).replace(/\.[^/.]+$/, '');
+            const jsonPath = path.join(path.dirname(inputPath), `${baseName}.json`);
             if (!fs.existsSync(jsonPath)) {
-              jsonPath = path.join(PUBLIC_DIR, `${baseName}.json`);
+              throw new Error(`File transkrip ${baseName}.json tidak terbentuk.`);
             }
 
             let wordsCount = 0;
@@ -1435,25 +2887,39 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 9. API: Get Rendered Videos in out/
+  // 9. API: Get Rendered Videos in out/ (Review 4 Babak) and out/video-bingkai/ (Video Bingkai)
   if (pathname === '/api/videos' && req.method === 'GET') {
     try {
       if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
-      const allOutFiles = fs.readdirSync(OUT_DIR);
-      const files = allOutFiles.filter(f => f.endsWith('.mp4'));
-      const videoList = files.map(name => {
-        const fullPath = path.join(OUT_DIR, name);
-        const stat = fs.statSync(fullPath);
-        const baseName = name.replace(/\.mp4$/i, '');
-        const candidateCover = `${baseName}-cover.jpg`;
-        const hasCover = allOutFiles.includes(candidateCover);
-        return {
-          name,
-          size: stat.size,
-          mtime: stat.mtimeMs,
-          coverFile: hasCover ? candidateCover : null,
-        };
-      }).sort((a, b) => b.mtime - a.mtime);
+      if (!fs.existsSync(OUT_FRAME_DIR)) fs.mkdirSync(OUT_FRAME_DIR, { recursive: true });
+
+      const scanOutFolder = (dirPath, { category, folderPrefix, relPrefix }) => {
+        if (!fs.existsSync(dirPath)) return [];
+        const allFiles = fs.readdirSync(dirPath);
+        return allFiles.filter(f => f.toLowerCase().endsWith('.mp4')).map(file => {
+          const fullPath = path.join(dirPath, file);
+          const stat = fs.statSync(fullPath);
+          const baseName = file.replace(/\.mp4$/i, '');
+          const candidateCover = `${baseName}-cover.jpg`;
+          const hasCover = allFiles.includes(candidateCover);
+          const relName = relPrefix ? `${relPrefix}/${file}` : file;
+          const relCover = hasCover ? (relPrefix ? `${relPrefix}/${candidateCover}` : candidateCover) : null;
+          return {
+            name: relName,
+            displayName: file,
+            category,
+            folder: folderPrefix,
+            size: stat.size,
+            mtime: stat.mtimeMs,
+            coverFile: relCover,
+          };
+        });
+      };
+
+      const videoList = [
+        ...scanOutFolder(OUT_DIR, { category: 'review', folderPrefix: 'out/', relPrefix: '' }),
+        ...scanOutFolder(OUT_FRAME_DIR, { category: 'frame', folderPrefix: 'out/video-bingkai/', relPrefix: 'video-bingkai' }),
+      ].sort((a, b) => b.mtime - a.mtime);
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(videoList));
@@ -1464,7 +2930,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 9b. API: Delete Rendered Video in out/
+  // 9b. API: Delete Rendered Video in out/ or out/video-bingkai/
   if (pathname === '/api/videos' && req.method === 'DELETE') {
     const filename = urlObj.searchParams.get('file');
     if (!filename) {
@@ -1472,25 +2938,26 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: 'Parameter file wajib disertakan' }));
       return;
     }
-    const safeFilename = path.basename(filename);
-    const targetPath = path.join(OUT_DIR, safeFilename);
-    if (!fs.existsSync(targetPath)) {
+    const safeRel = normalizeOutRelPath(filename);
+    const targetPath = resolveOutFilePath(safeRel);
+    if (!targetPath || !fs.existsSync(targetPath)) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: `File video ${safeFilename} tidak ditemukan` }));
+      res.end(JSON.stringify({ error: `File video ${safeRel} tidak ditemukan` }));
       return;
     }
 
     try {
-      fs.unlinkSync(targetPath);
-      const baseNoExt = safeFilename.replace(/\.mp4$/i, '');
-      const coverPath = path.join(OUT_DIR, `${baseNoExt}-cover.jpg`);
-      if (fs.existsSync(coverPath)) {
-        try { fs.unlinkSync(coverPath); } catch (_) { }
+      await unlinkFileWithRetry(targetPath);
+      const baseNoExt = safeRel.replace(/\.mp4$/i, '');
+      const coverPath = resolveOutFilePath(`${baseNoExt}-cover.jpg`);
+      if (coverPath && fs.existsSync(coverPath)) {
+        try { await unlinkFileWithRetry(coverPath, 3, 100); } catch (_) { }
       }
-      appendLog(`[HAPUS] Video out/${safeFilename} berhasil dihapus.`);
-      fileWatcher.notifyFileChange('videos', safeFilename);
+      removeUploadHistoryEntry(safeRel);
+      appendLog(`[HAPUS] Video out/${safeRel} berhasil dihapus.`);
+      fileWatcher.notifyFileChange('videos', safeRel);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, filename: safeFilename }));
+      res.end(JSON.stringify({ success: true, filename: safeRel }));
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: err.message }));
@@ -1541,7 +3008,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
-      fs.unlinkSync(targetPath);
+      await unlinkFileWithRetry(targetPath);
       appendLog(`[HAPUS] Preview out/previews/${safeFilename} berhasil dihapus.`);
       fileWatcher.notifyFileChange('videos', safeFilename);
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1584,7 +3051,7 @@ const server = http.createServer(async (req, res) => {
             category,
             size: stat.size,
             mtime: stat.mtimeMs,
-            url: `/public/${encodeURI(relPath)}`,
+            url: `/public/${relPath.split('/').map(encodeURIComponent).join('/')}`,
           });
         }
       };
@@ -1610,11 +3077,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Normalize path and protect against traversal
+    // Normalize path and protect against traversal (case-insensitive check on Windows)
     const normalizedFile = path.normalize(filename).replace(/^(\.\.[\/\\])+/, '');
-    const targetPath = path.resolve(PUBLIC_DIR, normalizedFile);
+    const resolvedRoot = path.resolve(PUBLIC_DIR);
+    const targetPath = path.resolve(resolvedRoot, normalizedFile);
+    const rootCmp = process.platform === 'win32' ? resolvedRoot.toLowerCase() : resolvedRoot;
+    const targetCmp = process.platform === 'win32' ? targetPath.toLowerCase() : targetPath;
 
-    if (!targetPath.startsWith(PUBLIC_DIR)) {
+    if (!targetCmp.startsWith(rootCmp + path.sep) && targetCmp !== rootCmp) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Akses ditolak: File di luar direktori public' }));
       return;
@@ -1634,7 +3104,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      fs.unlinkSync(targetPath);
+      await unlinkFileWithRetry(targetPath);
       syncBundlePublic();
       appendLog(`[HAPUS] Berkas public/${normalizedFile} berhasil dihapus.`);
       fileWatcher.notifyFileChange('assets', normalizedFile);
@@ -1656,7 +3126,10 @@ const server = http.createServer(async (req, res) => {
         const { folder } = JSON.parse(body || '{}');
         const targetDir = folder === 'public'
           ? PUBLIC_DIR
-          : (folder === 'previews' ? path.join(OUT_DIR, 'previews') : OUT_DIR);
+          : (folder === 'previews'
+            ? path.join(OUT_DIR, 'previews')
+            : (folder === 'out-frame' ? OUT_FRAME_DIR : OUT_DIR));
+        if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
         exec(`explorer "${targetDir}"`, (err) => {
           if (err) console.warn('Gagal membuka explorer:', err.message);
         });
@@ -1727,14 +3200,14 @@ const server = http.createServer(async (req, res) => {
     req.on('end', () => {
       try {
         const { file, videoName } = JSON.parse(body || '{}');
-        const targetFilename = path.basename(file || videoName || '');
-        if (!targetFilename) {
+        const targetRel = normalizeOutRelPath(file || videoName || '');
+        if (!targetRel) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Nama file wajib diisi' }));
           return;
         }
 
-        const fullPath = path.join(OUT_DIR, targetFilename);
+        const fullPath = resolveOutFilePath(targetRel);
         if (!fs.existsSync(fullPath)) {
           res.writeHead(404, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: `File tidak ditemukan di: ${fullPath}` }));
@@ -1883,9 +3356,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   // Helper: Upload companion file (cover image) to Google Drive
-  async function uploadCompanionFileToDrive({ filename, fullPath, mimeType = 'image/jpeg', label = 'COVER', webhookUrl, cfg, appendLog }) {
+  async function uploadCompanionFileToDrive({ filename, fullPath, mimeType = 'image/jpeg', label = 'COVER', webhookUrl, cfg, folderUrl, appendLog }) {
     const stat = fs.statSync(fullPath);
     const sizeKB = Math.max(1, Math.round(stat.size / 1024));
+    const effectiveFolderUrl = folderUrl || cfg?.gdriveFolderUrl;
     appendLog(`[GDRIVE ${label}] Memulai upload ${filename} (${sizeKB} KB)...`);
 
     // 1. Coba Resumable Session lebih dulu
@@ -1899,7 +3373,7 @@ const server = http.createServer(async (req, res) => {
           filename,
           fileSize: stat.size,
           mimeType,
-          folderId: '1PfohGzGpodBfZNutWbgZXSlryqu3Xw2D'
+          folderId: extractDriveFolderId(effectiveFolderUrl)
         })
       });
       const initText = await initRes.text();
@@ -1947,9 +3421,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   async function finalizeGDriveUpload({
+    targetRel,
     targetFilename,
     finalUrl,
     hasCover,
+    coverRel,
     candidateCover,
     coverFullPath,
     webhookUrl,
@@ -1957,10 +3433,11 @@ const server = http.createServer(async (req, res) => {
     appendLog,
     defaultDoneMsg
   }) {
+    const historyKey = targetRel || targetFilename;
     let coverResult = null;
     if (hasCover) {
       broadcast('gdrive_upload_progress', {
-        filename: targetFilename,
+        filename: historyKey,
         step: 'uploading_cover',
         percent: 94,
         message: `Video terunggah. Mengunggah companion cover thumbnail (${candidateCover})...`
@@ -1973,6 +3450,7 @@ const server = http.createServer(async (req, res) => {
           label: 'COVER',
           webhookUrl,
           cfg,
+          folderUrl: resolveDriveFolderUrlForVideo(cfg, historyKey),
           appendLog
         });
       } catch (coverErr) {
@@ -1981,15 +3459,18 @@ const server = http.createServer(async (req, res) => {
     }
 
     const coverUploaded = Boolean(coverResult?.success);
+    const targetFolderUrl = resolveDriveFolderUrlForVideo(cfg, historyKey);
+    const previewInput = buildAffiliateVideoRecordInput(historyKey, {});
     const historyMeta = {
       url: finalUrl,
       coverUrl: coverResult?.url || null,
-      coverFilename: hasCover ? candidateCover : null,
+      coverFilename: hasCover ? (coverRel || candidateCover) : null,
       coverUploaded,
-      folderUrl: cfg.gdriveFolderUrl
+      folderUrl: targetFolderUrl,
+      platformTarget: previewInput.platform_target || 'TikTok',
     };
 
-    saveUploadHistoryEntry(targetFilename, historyMeta);
+    saveUploadHistoryEntry(historyKey, historyMeta);
 
     // Otomatis simpan / perbarui ke database Supabase (langsung atau via API affiliate-ina.vercel.app)
     let supabaseSynced = false;
@@ -2001,14 +3482,14 @@ const server = http.createServer(async (req, res) => {
     const webBridgeUrl = resolveAffiliateWebUrl();
     if (supaCreds.configured || webBridgeUrl) {
       broadcast('gdrive_upload_progress', {
-        filename: targetFilename,
+        filename: historyKey,
         step: 'syncing_supabase',
         percent: 98,
         message: 'Menyimpan metadata video ke database affiliate-list-video...'
       });
       try {
         const syncRes = await upsertVideosToAffiliateSupabase(
-          [{ filename: targetFilename, meta: historyMeta }],
+          [{ filename: historyKey, meta: historyMeta }],
           appendLog
         );
         const firstItem = syncRes.results?.[0];
@@ -2019,7 +3500,7 @@ const server = http.createServer(async (req, res) => {
         }
       } catch (supaErr) {
         supabaseError = supaErr.message;
-        appendLog(`[SUPABASE WARN] Gagal menyinkronkan ${targetFilename} ke database: ${supaErr.message}`);
+        appendLog(`[SUPABASE WARN] Gagal menyinkronkan ${historyKey} ke database: ${supaErr.message}`);
       }
     } else {
       appendLog(`[SUPABASE WARN] Sinkronisasi dilewati karena kredensial Supabase dan affiliateWebUrl kosong.`);
@@ -2033,15 +3514,16 @@ const server = http.createServer(async (req, res) => {
       : `${baseDoneMsg}.`;
 
     broadcast('gdrive_upload_progress', {
-      filename: targetFilename,
+      filename: historyKey,
       step: 'done',
       percent: 100,
       message: doneMsg,
       url: finalUrl,
       coverUrl: coverResult?.url || null,
-      coverFilename: hasCover ? candidateCover : null,
+      coverFilename: hasCover ? (coverRel || candidateCover) : null,
       coverUploaded,
-      folderUrl: cfg.gdriveFolderUrl,
+      folderUrl: targetFolderUrl,
+      platformTarget: historyMeta.platformTarget,
       supabaseSynced,
       catalogCode,
       supabaseAction,
@@ -2050,11 +3532,12 @@ const server = http.createServer(async (req, res) => {
 
     return {
       success: true,
-      filename: targetFilename,
+      filename: historyKey,
       url: finalUrl,
       coverUrl: coverResult?.url || null,
       coverUploaded,
-      folderUrl: cfg.gdriveFolderUrl,
+      folderUrl: targetFolderUrl,
+      platformTarget: historyMeta.platformTarget,
       supabaseSynced,
       catalogCode,
       supabaseAction,
@@ -2069,24 +3552,26 @@ const server = http.createServer(async (req, res) => {
     req.on('end', async () => {
       try {
         const { videoName } = JSON.parse(body || '{}');
-        const targetFilename = path.basename(videoName || '');
-        if (!targetFilename) {
+        const targetRel = normalizeOutRelPath(videoName || '');
+        const targetFilename = path.basename(targetRel);
+        if (!targetRel) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Nama video wajib ditentukan' }));
           return;
         }
 
-        const fullPath = path.join(OUT_DIR, targetFilename);
-        if (!fs.existsSync(fullPath)) {
+        const fullPath = resolveOutFilePath(targetRel);
+        if (!fullPath || !fs.existsSync(fullPath)) {
           res.writeHead(404, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: `File ${targetFilename} tidak ditemukan di out/` }));
+          res.end(JSON.stringify({ error: `File ${targetRel} tidak ditemukan di out/` }));
           return;
         }
 
-        const baseName = targetFilename.replace(/\.mp4$/i, '');
-        const candidateCover = `${baseName}-cover.jpg`;
-        const coverFullPath = path.join(OUT_DIR, candidateCover);
-        const hasCover = fs.existsSync(coverFullPath);
+        const baseRel = targetRel.replace(/\.mp4$/i, '');
+        const coverRel = `${baseRel}-cover.jpg`;
+        const candidateCover = `${path.basename(baseRel)}-cover.jpg`;
+        const coverFullPath = resolveOutFilePath(coverRel);
+        const hasCover = Boolean(coverFullPath && fs.existsSync(coverFullPath));
 
         const configPath = path.join(__dirname, 'config.json');
         let cfg = {};
@@ -2127,7 +3612,7 @@ const server = http.createServer(async (req, res) => {
               filename: targetFilename,
               fileSize: stat.size,
               mimeType: 'video/mp4',
-              folderId: '1PfohGzGpodBfZNutWbgZXSlryqu3Xw2D'
+              folderId: extractDriveFolderId(resolveDriveFolderUrlForVideo(cfg, targetRel))
             })
           });
           const initText = await initRes.text();
@@ -2145,7 +3630,7 @@ const server = http.createServer(async (req, res) => {
           // ========================================================
           appendLog(`[GDRIVE ASLI] Mengunggah file asli 100% (${originalMB} MB) langsung ke Google Drive API (Tanpa Kompresi)...`);
           broadcast('gdrive_upload_progress', {
-            filename: targetFilename,
+            filename: targetRel,
             step: 'uploading',
             percent: 10,
             message: `Mengunggah file asli 100% (${originalMB} MB) tanpa kompresi...`
@@ -2160,7 +3645,7 @@ const server = http.createServer(async (req, res) => {
               const sentMB = (sentBytes / (1024 * 1024)).toFixed(1);
               const totalMB = (totalBytes / (1024 * 1024)).toFixed(1);
               broadcast('gdrive_upload_progress', {
-                filename: targetFilename,
+                filename: targetRel,
                 step: 'uploading',
                 percent: pct,
                 sentMB,
@@ -2174,14 +3659,16 @@ const server = http.createServer(async (req, res) => {
           const finalFileId = driveFile.id;
           const finalUrl = finalFileId
             ? `https://drive.google.com/file/d/${finalFileId}/view`
-            : cfg.gdriveFolderUrl;
+            : resolveDriveFolderUrlForVideo(cfg, targetRel);
 
           appendLog(`[GDRIVE SUKSES] File asli 100% (${originalMB} MB) berhasil diunggah tanpa kompresi! Link: ${finalUrl}`);
 
           const payload = await finalizeGDriveUpload({
+            targetRel,
             targetFilename,
             finalUrl,
             hasCover,
+            coverRel,
             candidateCover,
             coverFullPath,
             webhookUrl,
@@ -2205,95 +3692,98 @@ const server = http.createServer(async (req, res) => {
         appendLog(`[GDRIVE FALLBACK] Webhook belum mendukung Resumable Upload. Menjalankan fallback kompatibilitas...`);
         let uploadFilePath = fullPath;
         let isTempFile = false;
-
-        // If file > 28MB, optimize it to safely stay under Google Apps Script's payload ceiling
-        if (stat.size > 28 * 1024 * 1024) {
-          appendLog(`[GDRIVE] Ukuran video (${originalMB} MB) > 28MB. Mengoptimalkan ukuran sebelum diunggah...`);
-          broadcast('gdrive_upload_progress', {
-            filename: targetFilename,
-            step: 'compress',
-            percent: 15,
-            message: `Mengoptimalkan video (${originalMB} MB) agar sesuai batas Apps Script...`
-          });
-
-          const tempOptimizedPath = path.join(OUT_DIR, `temp_upload_${Date.now()}.mp4`);
-          await new Promise((resolve, reject) => {
-            const cmd = `npx remotion ffmpeg -y -i "${fullPath}" -vcodec libx264 -crf 22 -preset fast -acodec copy "${tempOptimizedPath}"`;
-            exec(cmd, (err) => {
-              if (err) reject(new Error('Gagal mengoptimasi video: ' + err.message));
-              else resolve();
-            });
-          });
-          uploadFilePath = tempOptimizedPath;
-          isTempFile = true;
-          const optStat = fs.statSync(uploadFilePath);
-          const optMB = (optStat.size / (1024 * 1024)).toFixed(1);
-          appendLog(`[GDRIVE] Optimasi selesai: ${optMB} MB.`);
-          broadcast('gdrive_upload_progress', {
-            filename: targetFilename,
-            step: 'compress_done',
-            percent: 30,
-            message: `Optimasi selesai: ${optMB} MB. Mengemas data...`
-          });
-        }
-
-        broadcast('gdrive_upload_progress', {
-          filename: targetFilename,
-          step: 'packaging',
-          percent: 38,
-          message: 'Meng-encode paket data Base64...'
-        });
-
-        const fileBuffer = fs.readFileSync(uploadFilePath);
-        const actualFileMB = (fileBuffer.length / (1024 * 1024)).toFixed(1);
-        appendLog(`[GDRIVE] Mengirim paket video (${actualFileMB} MB) ke Google Drive...`);
-
-        const params = new URLSearchParams();
-        params.append('data', fileBuffer.toString('base64'));
-        params.append('filename', targetFilename);
-        params.append('mimetype', 'video/mp4');
-
-        const postData = params.toString();
-
-        let lastBroadcastTime = 0;
-        const uploadData = await sendStreamingUploadToAppsScript(webhookUrl, postData, (sentBytes, totalBytes) => {
-          const now = Date.now();
-          if (now - lastBroadcastTime > 300 || sentBytes === totalBytes) {
-            lastBroadcastTime = now;
-            const uploadPct = Math.min(92, Math.round(40 + (sentBytes / totalBytes) * 52));
-            const sentMB = (sentBytes / (1024 * 1024)).toFixed(1);
-            const totalMB = (totalBytes / (1024 * 1024)).toFixed(1);
+        let uploadData;
+        try {
+          // If file > 28MB, optimize in OS temp dir so out/ stays completely clean
+          if (stat.size > 28 * 1024 * 1024) {
+            appendLog(`[GDRIVE] Ukuran video (${originalMB} MB) > 28MB. Mengoptimalkan ukuran sebelum diunggah...`);
             broadcast('gdrive_upload_progress', {
               filename: targetFilename,
-              step: 'uploading',
-              percent: uploadPct,
-              sentMB,
-              totalMB,
-              actualFileMB,
-              message: `Mengunggah ke Google Drive: ${sentMB} MB / ${totalMB} MB (${uploadPct}%)`
+              step: 'compress',
+              percent: 15,
+              message: `Mengoptimalkan video (${originalMB} MB) agar sesuai batas Apps Script...`
+            });
+
+            const tempOptimizedPath = path.join(os.tmpdir(), `gdrive_upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.mp4`);
+            await new Promise((resolve, reject) => {
+              const child = spawn('ffmpeg', ['-y', '-i', fullPath, '-vcodec', 'libx264', '-crf', '22', '-preset', 'fast', '-acodec', 'copy', tempOptimizedPath], { windowsHide: true });
+              child.on('error', err => reject(new Error('Gagal menjalankan FFmpeg optimasi: ' + err.message)));
+              child.on('close', code => code === 0 ? resolve() : reject(new Error(`FFmpeg optimasi gagal (kode ${code})`)));
+            });
+            uploadFilePath = tempOptimizedPath;
+            isTempFile = true;
+            const optStat = fs.statSync(uploadFilePath);
+            const optMB = (optStat.size / (1024 * 1024)).toFixed(1);
+            appendLog(`[GDRIVE] Optimasi selesai: ${optMB} MB.`);
+            broadcast('gdrive_upload_progress', {
+              filename: targetFilename,
+              step: 'compress_done',
+              percent: 30,
+              message: `Optimasi selesai: ${optMB} MB. Mengemas data...`
             });
           }
-        });
 
-        if (isTempFile && fs.existsSync(uploadFilePath)) {
-          try { fs.unlinkSync(uploadFilePath); } catch (_) { }
+          broadcast('gdrive_upload_progress', {
+            filename: targetFilename,
+            step: 'packaging',
+            percent: 38,
+            message: 'Meng-encode paket data Base64...'
+          });
+
+          const fileBuffer = fs.readFileSync(uploadFilePath);
+          const actualFileMB = (fileBuffer.length / (1024 * 1024)).toFixed(1);
+          appendLog(`[GDRIVE] Mengirim paket video (${actualFileMB} MB) ke Google Drive...`);
+
+          const params = new URLSearchParams();
+          params.append('data', fileBuffer.toString('base64'));
+          params.append('filename', targetFilename);
+          params.append('mimetype', 'video/mp4');
+          params.append('folderId', extractDriveFolderId(resolveDriveFolderUrlForVideo(cfg, targetRel)));
+
+          const postData = params.toString();
+
+          let lastBroadcastTime = 0;
+          uploadData = await sendStreamingUploadToAppsScript(webhookUrl, postData, (sentBytes, totalBytes) => {
+            const now = Date.now();
+            if (now - lastBroadcastTime > 300 || sentBytes === totalBytes) {
+              lastBroadcastTime = now;
+              const uploadPct = Math.min(92, Math.round(40 + (sentBytes / totalBytes) * 52));
+              const sentMB = (sentBytes / (1024 * 1024)).toFixed(1);
+              const totalMB = (totalBytes / (1024 * 1024)).toFixed(1);
+              broadcast('gdrive_upload_progress', {
+                filename: targetFilename,
+                step: 'uploading',
+                percent: uploadPct,
+                sentMB,
+                totalMB,
+                actualFileMB,
+                message: `Mengunggah ke Google Drive: ${sentMB} MB / ${totalMB} MB (${uploadPct}%)`
+              });
+            }
+          });
+        } finally {
+          if (isTempFile && fs.existsSync(uploadFilePath)) {
+            try { fs.unlinkSync(uploadFilePath); } catch (_) { }
+          }
         }
 
         broadcast('gdrive_upload_progress', {
-          filename: targetFilename,
+          filename: targetRel,
           step: 'processing',
           percent: 96,
           message: 'Menyimpan dan memproses berkas di Google Drive...'
         });
 
         if (uploadData.success || uploadData.status === 'success' || uploadData.url) {
-          const finalUrl = uploadData.url || uploadData.fileUrl || cfg.gdriveFolderUrl;
+          const finalUrl = uploadData.url || uploadData.fileUrl || resolveDriveFolderUrlForVideo(cfg, targetRel);
           appendLog(`[GDRIVE SUKSES] Video ${targetFilename} berhasil diunggah! Link: ${finalUrl}`);
 
           const payload = await finalizeGDriveUpload({
+            targetRel,
             targetFilename,
             finalUrl,
             hasCover,
+            coverRel,
             candidateCover,
             coverFullPath,
             webhookUrl,
@@ -2349,6 +3839,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Helper normalisasi spasi depan (' ' + kata) sesuai standar token @remotion/captions
+  const normalizeCaptionTokens = (list) =>
+    (Array.isArray(list) ? list : [])
+      .map(w => {
+        const clean = String(w?.text || '').trim();
+        return clean ? { ...w, text: ' ' + clean } : null;
+      })
+      .filter(Boolean);
+
   // 11. API: Save Transcript JSON
   if (pathname === '/api/transcript' && req.method === 'POST') {
     let body = '';
@@ -2362,13 +3861,15 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
+        const normalizedWords = normalizeCaptionTokens(words);
         const filePath = resolvePublicFilePath(filename);
-        fs.writeFileSync(filePath, JSON.stringify(words, null, 2), 'utf8');
-        appendLog(`[TRANSKRIPSI] Menyimpan ${words.length} kata ke public/${filename}`);
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.writeFileSync(filePath, JSON.stringify(normalizedWords, null, 2), 'utf8');
+        appendLog(`[TRANSKRIPSI] Menyimpan ${normalizedWords.length} kata ke public/${filename}`);
         syncBundlePublic();
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, count: words.length }));
+        res.end(JSON.stringify({ success: true, count: normalizedWords.length, words: normalizedWords }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err.message }));
@@ -2403,19 +3904,20 @@ const server = http.createServer(async (req, res) => {
 
         const current = words[idx];
         const next = words[idx + 1];
-        current.text = `${current.text.trimEnd()} ${next.text.trimStart()}`.trim();
+        current.text = ' ' + `${current.text.trim()} ${next.text.trim()}`.trim();
         current.endMs = next.endMs;
         if (next.confidence && current.confidence) {
           current.confidence = Math.min(current.confidence, next.confidence);
         }
 
         words.splice(idx + 1, 1);
-        fs.writeFileSync(filePath, JSON.stringify(words, null, 2), 'utf8');
+        const normalizedWords = normalizeCaptionTokens(words);
+        fs.writeFileSync(filePath, JSON.stringify(normalizedWords, null, 2), 'utf8');
         appendLog(`[SUBTITLE GABUNG] Menggabungkan kata baris #${idx + 1} dengan baris bawah di ${filename}`);
         syncBundlePublic();
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, count: words.length, words }));
+        res.end(JSON.stringify({ success: true, count: normalizedWords.length, words: normalizedWords }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err.message }));
@@ -2448,23 +3950,24 @@ const server = http.createServer(async (req, res) => {
 
         const w1 = {
           ...orig,
-          text: (part1 || orig.text).trim(),
+          text: ' ' + (part1 || orig.text).trim(),
           endMs: midMs,
         };
         const w2 = {
           ...orig,
-          text: (part2 || '').trim(),
+          text: ' ' + (part2 || '').trim(),
           startMs: midMs,
           endMs: orig.endMs,
         };
 
         words.splice(idx, 1, w1, w2);
-        fs.writeFileSync(filePath, JSON.stringify(words, null, 2), 'utf8');
+        const normalizedWords = normalizeCaptionTokens(words);
+        fs.writeFileSync(filePath, JSON.stringify(normalizedWords, null, 2), 'utf8');
         appendLog(`[SUBTITLE PISAH] Memisahkan kata baris #${idx + 1} di ${filename}`);
         syncBundlePublic();
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, count: words.length, words }));
+        res.end(JSON.stringify({ success: true, count: normalizedWords.length, words: normalizedWords }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err.message }));
@@ -2745,7 +4248,13 @@ const server = http.createServer(async (req, res) => {
           targetProduct = allProds.length > 0 ? loadProduct(allProds[0].id) : { id: 'default', name: 'Produk', variants: {} };
         }
         if (!targetVariant) targetVariant = 'v1';
-        if (productId && productData) saveProduct(productId, productData);
+        if (productId && productData) {
+          if (productData.studioMode === 'frame') {
+            saveFrameProject(productId, productData);
+          } else {
+            saveProduct(productId, productData);
+          }
+        }
 
         // Safety guard: jika targetOutputName milik produk lain, kembalikan ke targetProduct.name
         if (targetOutputName && targetProduct && targetOutputName.toLowerCase() !== (targetProduct.name || '').trim().toLowerCase()) {
@@ -2802,7 +4311,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(200, {
           success: true,
           coverFileName: result.coverFileName,
-          coverUrl: `/out/${encodeURIComponent(result.coverFileName)}`,
+          coverUrl: `/out/${encodeOutUrlPath(result.coverFileName)}`,
         });
       } catch (err) {
         appendLog(`[ERROR COVER] ${err.message}`);
@@ -2829,9 +4338,19 @@ const server = http.createServer(async (req, res) => {
         let product;
         if (productData) {
           product = productData;
-          if (productId) saveProduct(productId, productData);
+          if (productId) {
+            if (productData.studioMode === 'frame') {
+              saveFrameProject(productId, productData);
+            } else {
+              saveProduct(productId, productData);
+            }
+          }
         } else {
-          product = loadProduct(productId || 'blackmores');
+          try {
+            product = loadProduct(productId || 'blackmores');
+          } catch (_) {
+            product = loadFrameProject(productId);
+          }
         }
 
         let resolvedTitle = (customOutputName || product.name || 'video').trim();
@@ -2855,7 +4374,9 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
+        const myRunId = ++renderState.runId;
         renderState.isRendering = true;
+        renderState.cancelled = false;
         renderState.activeProduct = resolvedTitle;
         renderState.activeVariant = target || 'v1';
         renderState.fps = parseInt(fps || '60', 10);
@@ -2869,9 +4390,9 @@ const server = http.createServer(async (req, res) => {
           eta: 'Menghitung...',
         };
 
-        broadcast('status', { isRendering: true, ...renderState.currentProgress });
+        broadcast('status', { isRendering: true, cancelled: false, ...renderState.currentProgress });
 
-        // Run render in background asynchronously
+        // Run render in background asynchronously (dilindungi myRunId agar cancel + re-render tidak saling menimpa)
         (async () => {
           try {
             const variantsToRender = target === 'all'
@@ -2880,7 +4401,7 @@ const server = http.createServer(async (req, res) => {
 
             const renderedOutputs = [];
             for (const vk of variantsToRender) {
-              if (!renderState.isRendering) break; // cancelled
+              if (renderState.runId !== myRunId || !renderState.isRendering || renderState.cancelled) break;
               appendLog(`[RENDER] Memulai rendering varian ${vk} untuk ${resolvedTitle}...`);
 
               const { cancelSignal, cancel } = makeCancelSignal();
@@ -2893,10 +4414,11 @@ const server = http.createServer(async (req, res) => {
                 customOutputName: resolvedTitle,
                 useGpu,
                 quality,
-                autoRenderCover: autoRenderCover !== false,
+                autoRenderCover: autoRenderCover !== false && !renderState.cancelled,
                 cancelSignal,
                 onLog: appendLog,
                 onProgress: (prog) => {
+                  if (renderState.runId !== myRunId) return;
                   renderState.currentProgress = prog;
                   broadcast('progress', prog);
                 },
@@ -2904,8 +4426,9 @@ const server = http.createServer(async (req, res) => {
               if (vResult?.outFileName) renderedOutputs.push(vResult.outFileName);
             }
 
+            if (renderState.runId !== myRunId) return;
             renderState.cancelFn = null;
-            if (!renderState.isRendering) {
+            if (!renderState.isRendering || renderState.cancelled) {
               cleanupOrphanedRenderFiles();
               return;
             }
@@ -2914,9 +4437,10 @@ const server = http.createServer(async (req, res) => {
             appendLog(`[RENDER SELESAI] Semua variasi berhasil diproduksi!`);
             broadcast('done', { code: 0, outputs: renderedOutputs });
           } catch (err) {
+            if (renderState.runId !== myRunId) return;
             renderState.cancelFn = null;
             cleanupOrphanedRenderFiles();
-            if (!renderState.isRendering) return; // already handled by cancel
+            if (!renderState.isRendering || renderState.cancelled) return;
             renderState.lastError = err.message;
             renderState.isRendering = false;
             appendLog(`[RENDER ERROR] ${err.message}`);
@@ -2925,7 +4449,7 @@ const server = http.createServer(async (req, res) => {
         })();
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, message: 'Render dimulai di latar belakang' }));
+        res.end(JSON.stringify({ success: true, runId: myRunId, message: 'Render dimulai di latar belakang' }));
       } catch (err) {
         renderState.isRendering = false;
         res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -2940,14 +4464,25 @@ const server = http.createServer(async (req, res) => {
     if (renderState.isRendering) {
       appendLog('[WEB STUDIO] Membatalkan proses render...');
       renderState.isRendering = false;
+      renderState.cancelled = true;
+      renderState.lastError = 'Render dibatalkan oleh pengguna';
+      renderState.currentProgress = {
+        ...renderState.currentProgress,
+        step: 'cancelled',
+      };
       if (typeof renderState.cancelFn === 'function') {
         try { renderState.cancelFn(); } catch (_) { }
         renderState.cancelFn = null;
       }
-      setTimeout(cleanupOrphanedRenderFiles, 800);
-      broadcast('done', { code: -1, cancelled: true });
+      const cancelledRunId = renderState.runId;
+      setTimeout(() => {
+        if (renderState.runId === cancelledRunId && !renderState.isRendering) {
+          cleanupOrphanedRenderFiles();
+        }
+      }, 800);
+      broadcast('done', { code: -1, cancelled: true, error: renderState.lastError });
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, message: 'Render dibatalkan' }));
+      res.end(JSON.stringify({ success: true, cancelled: true, message: 'Render dibatalkan' }));
     } else {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Tidak ada proses render yang sedang berjalan' }));
@@ -2959,14 +4494,21 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/out/previews/')) {
     const filename = path.basename(pathname);
     const filePath = path.join(OUT_DIR, 'previews', filename);
-    serveStaticFile(req, res, filePath, 'image/png');
+    const ext = path.extname(filePath).toLowerCase();
+    const prevMime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
+    serveStaticFile(req, res, filePath, prevMime);
     return;
   }
 
-  // 16. Static: Out Videos & Covers
+  // 16. Static: Out Videos & Covers (supports out/*.mp4 and out/video-bingkai/*.mp4)
   if (pathname.startsWith('/out/')) {
-    const filename = path.basename(decodeURIComponent(pathname));
-    const filePath = path.join(OUT_DIR, filename);
+    const rawRel = decodeURIComponent(pathname.slice('/out/'.length));
+    const filePath = resolveOutFilePath(rawRel);
+    if (!filePath) {
+      res.writeHead(400);
+      res.end('Invalid path');
+      return;
+    }
     const ext = path.extname(filePath).toLowerCase();
     const outMime = {
       '.mp4': 'video/mp4',
@@ -2981,17 +4523,23 @@ const server = http.createServer(async (req, res) => {
 
   // 17. Static: Public Assets (supports nested public/products/<id>/...)
   if (pathname.startsWith('/public/')) {
-    const rel = decodeURIComponent(pathname.slice('/public/'.length));
+    const rel = pathname.slice('/public/'.length);
     const filePath = resolvePublicFilePath(rel);
     const ext = path.extname(filePath).toLowerCase();
     const mimeMap = {
       '.mp4': 'video/mp4',
       '.mov': 'video/quicktime',
+      '.webm': 'video/webm',
+      '.mkv': 'video/x-matroska',
       '.mp3': 'audio/mpeg',
       '.wav': 'audio/wav',
+      '.m4a': 'audio/mp4',
+      '.aac': 'audio/aac',
       '.json': 'application/json',
       '.png': 'image/png',
       '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
     };
     serveStaticFile(req, res, filePath, mimeMap[ext] || 'application/octet-stream');
     return;
@@ -3001,7 +4549,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/merger/inputs/') || pathname.startsWith('/merger/outputs/')) {
     const isOut = pathname.startsWith('/merger/outputs/');
     const subDir = isOut ? path.join(__dirname, 'merger', 'outputs') : path.join(__dirname, 'merger', 'inputs');
-    const filename = path.basename(decodeURIComponent(pathname));
+    const filename = path.basename(pathname);
     const filePath = path.resolve(subDir, filename);
     if (!filePath.startsWith(subDir)) {
       res.writeHead(403, { 'Content-Type': 'text/plain' });
@@ -3123,11 +4671,11 @@ const server = http.createServer(async (req, res) => {
       try {
         const payload = JSON.parse(body || '{}');
         const history = loadUploadHistory();
-        const targetVideo = payload.videoName ? path.basename(String(payload.videoName)) : '';
+        const targetVideo = payload.videoName ? normalizeOutRelPath(String(payload.videoName)) : '';
 
         let entries = [];
         if (targetVideo) {
-          const histEntry = history[targetVideo];
+          const histEntry = history[targetVideo] || history[path.basename(targetVideo)];
           if (!histEntry || !histEntry.url) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({
@@ -3345,7 +4893,7 @@ const server = http.createServer(async (req, res) => {
         const probeMediaInfo = (filePath) => new Promise((resolve) => {
           const child = spawn('ffprobe', [
             '-v', 'error',
-            '-show_entries', 'stream=codec_type,width,height:format=duration',
+            '-show_entries', 'stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation:format=duration',
             '-of', 'json',
             filePath,
           ], { windowsHide: true });
@@ -3358,9 +4906,22 @@ const server = http.createServer(async (req, res) => {
               const vStream = streams.find(s => s.codec_type === 'video') || {};
               const hasAudio = streams.some(s => s.codec_type === 'audio');
               const duration = parseFloat(parsed.format?.duration) || getVideoDurationSec(filePath) || 5;
+              let rawW = parseInt(vStream.width, 10) || 1080;
+              let rawH = parseInt(vStream.height, 10) || 1920;
+              let rot = parseFloat(vStream.tags?.rotate) || 0;
+              if (!rot && Array.isArray(vStream.side_data_list)) {
+                for (const sd of vStream.side_data_list) {
+                  if (sd && sd.rotation !== undefined) {
+                    rot = parseFloat(sd.rotation) || 0;
+                    break;
+                  }
+                }
+              }
+              const normRot = Math.abs(Math.round(rot)) % 180;
+              const isRotated90 = normRot === 90;
               resolve({
-                width: parseInt(vStream.width, 10) || 1080,
-                height: parseInt(vStream.height, 10) || 1920,
+                width: isRotated90 ? rawH : rawW,
+                height: isRotated90 ? rawW : rawH,
                 duration: Math.max(0.2, duration),
                 hasAudio,
               });
@@ -3510,47 +5071,55 @@ const server = http.createServer(async (req, res) => {
           );
         }
 
-        await new Promise((resolve, reject) => {
-          const child = spawn('ffmpeg', ffmpegArgs, { windowsHide: true });
-          let errLog = '';
+        try {
+          await new Promise((resolve, reject) => {
+            const child = spawn('ffmpeg', ffmpegArgs, { windowsHide: true });
+            let errLog = '';
 
-          child.stdout.on('data', chunk => {
-            const text = chunk.toString();
-            const match = text.match(/out_time_us=(\d+)/) || text.match(/out_time_ms=(\d+)/);
-            if (match && totalExpectedSec > 0) {
-              const curSec = parseInt(match[1], 10) / 1_000_000;
-              const pct = Math.max(8, Math.min(96, Math.round((curSec / totalExpectedSec) * 100)));
-              broadcast('merger_progress', {
-                percent: pct,
-                step: `Menggabungkan video (${curSec.toFixed(1)}s / ${totalExpectedSec.toFixed(1)}s)...`,
-              });
-            }
+            child.stdout.on('data', chunk => {
+              const text = chunk.toString();
+              const match = text.match(/out_time_us=(\d+)/) || text.match(/out_time_ms=(\d+)/);
+              if (match && totalExpectedSec > 0) {
+                const curSec = parseInt(match[1], 10) / 1_000_000;
+                const pct = Math.max(8, Math.min(96, Math.round((curSec / totalExpectedSec) * 100)));
+                broadcast('merger_progress', {
+                  percent: pct,
+                  step: `Menggabungkan video (${curSec.toFixed(1)}s / ${totalExpectedSec.toFixed(1)}s)...`,
+                });
+              }
+            });
+
+            child.stderr.on('data', chunk => {
+              errLog += chunk.toString();
+              if (errLog.length > 4000) errLog = errLog.slice(-4000);
+            });
+
+            child.on('error', err => reject(new Error(`Gagal menjalankan FFmpeg: ${err.message}`)));
+            child.on('close', code => {
+              if (code === 0 && fs.existsSync(tempOutputPath)) {
+                resolve();
+              } else {
+                const tail = errLog.trim().split('\n').slice(-4).join(' ');
+                const hint = mode === 'fast_copy'
+                  ? ' (Coba ubah Mode Penggabungan ke Normalisasi Seragam karena codec/resolusi antar video berbeda)'
+                  : '';
+                reject(new Error(`FFmpeg gagal (kode ${code})${hint}: ${tail}`));
+              }
+            });
           });
 
-          child.stderr.on('data', chunk => {
-            errLog += chunk.toString();
-            if (errLog.length > 4000) errLog = errLog.slice(-4000);
-          });
-
-          child.on('error', err => reject(new Error(`Gagal menjalankan FFmpeg: ${err.message}`)));
-          child.on('close', code => {
-            if (code === 0 && fs.existsSync(tempOutputPath)) {
-              resolve();
-            } else {
-              const tail = errLog.trim().split('\n').slice(-4).join(' ');
-              const hint = mode === 'fast_copy'
-                ? ' (Coba ubah Mode Penggabungan ke Normalisasi Seragam karena codec/resolusi antar video berbeda)'
-                : '';
-              reject(new Error(`FFmpeg gagal (kode ${code})${hint}: ${tail}`));
-            }
-          });
-        });
-
-        if (concatListPath && fs.existsSync(concatListPath)) {
-          try { fs.unlinkSync(concatListPath); } catch (_) { }
+          const replaced = safeReplaceFile(tempOutputPath, finalOutputPath);
+          if (!replaced) {
+            throw new Error('File video gabungan sedang terbuka di pemutar lain. Tutup pratinjau lalu coba lagi.');
+          }
+        } finally {
+          if (concatListPath && fs.existsSync(concatListPath)) {
+            try { fs.unlinkSync(concatListPath); } catch (_) { }
+          }
+          if (fs.existsSync(tempOutputPath)) {
+            try { fs.unlinkSync(tempOutputPath); } catch (_) { }
+          }
         }
-
-        safeReplaceFile(tempOutputPath, finalOutputPath);
         const outStat = fs.statSync(finalOutputPath);
         const sizeMB = +(outStat.size / (1024 * 1024)).toFixed(1);
 

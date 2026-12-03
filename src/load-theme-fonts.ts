@@ -10,7 +10,7 @@ import { continueRender, delayRender } from 'remotion';
  * Jika offline / gagal, render tetap lanjut memakai font cadangan (tidak crash).
  */
 const FONT_CSS_URL =
-    'https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@700;800&display=block';
+    'https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,600;0,6..96,700;1,6..96,600&family=Caveat:wght@600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600;1,700&family=DM+Serif+Display:ital@0;1&family=Dancing+Script:wght@600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Instrument+Serif:ital@0;1&family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=block';
 
 let started = false;
 
@@ -18,8 +18,8 @@ export const loadThemeFonts = (): void => {
     if (started || typeof document === 'undefined') return;
     started = true;
 
-    const handle = delayRender('Memuat font Inter dan JetBrains Mono', {
-        timeoutInMilliseconds: 20000,
+    const handle = delayRender('Memuat font Inter, JetBrains Mono, dan font Hook Video Bingkai', {
+        timeoutInMilliseconds: 25000,
     });
 
     let finished = false;
@@ -41,6 +41,14 @@ export const loadThemeFonts = (): void => {
             document.fonts.load('800 40px Inter'),
             document.fonts.load('900 40px Inter'),
             document.fonts.load('800 24px "JetBrains Mono"'),
+            document.fonts.load('600 48px "Cormorant Garamond"'),
+            document.fonts.load('italic 400 48px "Instrument Serif"'),
+            document.fonts.load('600 48px "Bodoni Moda"'),
+            document.fonts.load('400 48px "DM Serif Display"'),
+            document.fonts.load('600 48px "Fraunces"'),
+            document.fonts.load('700 48px "Caveat"'),
+            document.fonts.load('700 48px "Dancing Script"'),
+            document.fonts.load('700 48px "Plus Jakarta Sans"'),
         ])
             .then(finish, finish);
     };

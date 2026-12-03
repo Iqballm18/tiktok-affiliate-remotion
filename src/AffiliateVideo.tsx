@@ -47,6 +47,12 @@ export const TRANSITION_TYPES = [
     'none',
 ] as const;
 export type TransitionType = (typeof TRANSITION_TYPES)[number];
+const normalizeTransitionName = (val: unknown) => {
+    if (typeof val !== 'string') return val;
+    const norm = val.trim().toLowerCase();
+    return norm === 'glitch_stamp' ? 'glitch' : norm;
+};
+
 export const timedSubtitleSchema = z.object({
     text: z.string(),
     startSec: z.number().optional(),
@@ -125,9 +131,9 @@ export const affiliateSchema = z.object({
     showHookHeadline: z.boolean().optional(),
     karaokeHighlight: z.boolean().optional(),
     // Transisi hook -> klip produk pertama. Lihat TRANSITION_TYPES.
-    hookTransition: z.enum(TRANSITION_TYPES).optional(),
+    hookTransition: z.preprocess(normalizeTransitionName, z.enum(TRANSITION_TYPES).optional()),
     // Transisi antarklip produk (demo -> spec -> CTA). 'auto' = dipilih dari preset SFX/tema & transitionVariant.
-    clipTransition: z.enum([...TRANSITION_TYPES, 'auto']).optional(),
+    clipTransition: z.preprocess(normalizeTransitionName, z.enum([...TRANSITION_TYPES, 'auto']).optional()),
     // Versi gerak transisi: v1 | v2 | v3.
     transitionVariant: z.enum(['v1', 'v2', 'v3']).optional(),
     hookSubtitle: z.string().optional(),
@@ -509,59 +515,61 @@ const computeOutFx = (
     switch (type) {
         case 'whip_pan':
             return {
-                x: interpolate(frame, range, [0, -140 * dir], eased),
-                y: ver === 'v3' ? interpolate(frame, range, [0, -70], eased) : 0,
-                blur: interpolate(frame, range, [0, 8], CLAMP),
+                x: interpolate(frame, range, [0, -96 * dir], eased),
+                y: ver === 'v3' ? interpolate(frame, range, [0, -48], eased) : 0,
+                scale: interpolate(frame, range, [1.0, 1.06], eased),
+                blur: interpolate(frame, range, [0, 6], CLAMP),
             };
         case 'tilt_whip':
             return {
-                x: interpolate(frame, range, [0, -110 * dir], eased),
-                rotate: interpolate(frame, range, [0, -4.5 * dir], eased),
+                x: interpolate(frame, range, [0, -82 * dir], eased),
+                y: ver === 'v3' ? interpolate(frame, range, [0, -44], eased) : 0,
+                rotate: interpolate(frame, range, [0, -3.6 * dir], eased),
                 scale: interpolate(frame, range, [1.0, 1.12], eased),
-                blur: interpolate(frame, range, [0, 9], CLAMP),
+                blur: interpolate(frame, range, [0, 6], CLAMP),
             };
         case 'split_wipe':
             return {
-                x: ver === 'v3' ? 0 : interpolate(frame, range, [0, -45 * dir], eased),
-                y: ver === 'v3' ? interpolate(frame, range, [0, -45], eased) : 0,
+                x: ver === 'v3' ? 0 : interpolate(frame, range, [0, -36 * dir], eased),
+                y: ver === 'v3' ? interpolate(frame, range, [0, -36], eased) : 0,
                 scale: interpolate(frame, range, [1.0, 1.04], eased),
             };
         case 'iris_pop':
             return {
-                scale: interpolate(frame, range, [1.0, ver === 'v2' ? 0.92 : 1.16], eased),
-                blur: interpolate(frame, range, [0, 6], CLAMP),
+                scale: interpolate(frame, range, [1.0, ver === 'v2' ? 1.08 : 1.14], eased),
+                blur: interpolate(frame, range, [0, 4], CLAMP),
             };
         case 'zoom_flash':
         case 'light_leak':
             return {
-                scale: interpolate(frame, range, [1.0, ver === 'v2' ? 1.12 : 1.07], eased),
-                blur: interpolate(frame, range, [0, 5], CLAMP),
+                scale: interpolate(frame, range, [1.0, ver === 'v2' ? 1.12 : ver === 'v3' ? 1.05 : 1.08], eased),
+                blur: interpolate(frame, range, [0, 4], CLAMP),
             };
         case 'glitch': {
             const amp = interpolate(frame, range, [0, 1], CLAMP);
-            return glitchFx(frame, amp * (ver === 'v2' ? 1.25 : 1));
+            return glitchFx(frame, amp * (ver === 'v2' ? 1.18 : ver === 'v3' ? 0.85 : 1));
         }
         case 'blur_zoom':
             return {
-                scale: interpolate(frame, range, [1.0, ver === 'v2' ? 0.86 : 1.28], eased),
-                blur: interpolate(frame, range, [0, 14], eased),
-                brightness: interpolate(frame, range, [1.0, 1.12], CLAMP),
+                scale: interpolate(frame, range, [1.0, ver === 'v2' ? 1.10 : ver === 'v3' ? 1.05 : 1.18], eased),
+                blur: interpolate(frame, range, [0, ver === 'v3' ? 8 : 11], eased),
+                brightness: interpolate(frame, range, [1.0, 1.06], CLAMP),
             };
         case 'push_up':
             return {
-                y: interpolate(frame, range, [0, -260 * dir], eased),
-                scale: ver === 'v3' ? interpolate(frame, range, [1.0, 0.94], eased) : 1,
-                blur: interpolate(frame, range, [0, 6], CLAMP),
-                brightness: interpolate(frame, range, [1.0, 0.8], CLAMP),
+                y: interpolate(frame, range, [0, (ver === 'v3' ? -185 : -150) * dir], eased),
+                scale: interpolate(frame, range, [1.0, ver === 'v3' ? 1.08 : 1.04], eased),
+                blur: interpolate(frame, range, [0, 5], CLAMP),
+                brightness: interpolate(frame, range, [1.0, 0.9], CLAMP),
             };
         case 'flash_cut': {
-            const r: [number, number] = [Math.max(0, durationInFrames - Math.round(0.1 * fps)), durationInFrames];
-            return { brightness: interpolate(frame, r, [1.0, 1.9], eased) };
+            const r: [number, number] = [Math.max(0, safeTotalFrames - Math.max(1, Math.round(0.07 * fps))), safeTotalFrames];
+            return { brightness: interpolate(frame, r, [1.0, 1.28], eased) };
         }
         case 'shutter':
             return {
-                scale: interpolate(frame, range, [1.0, 0.985], eased),
-                brightness: interpolate(frame, range, [1.0, 0.5], eased),
+                scale: interpolate(frame, range, [1.0, 1.03], eased),
+                brightness: interpolate(frame, range, [1.0, 0.72], eased),
             };
         default:
             return {};
@@ -584,35 +592,37 @@ const computeInFx = (
     switch (type) {
         case 'whip_pan':
             return {
-                x: interpolate(frame, [0, introDuration], [140 * dir, 0], easedIntro),
-                y: ver === 'v3' ? interpolate(frame, [0, introDuration], [70, 0], easedIntro) : 0,
-                blur: interpolate(frame, [0, introDuration], [8, 0], easedIntro),
-                brightness: interpolate(frame, [0, settle], [1.25, 1.0], easedIntro),
+                x: interpolate(frame, [0, introDuration], [96 * dir, 0], easedIntro),
+                y: ver === 'v3' ? interpolate(frame, [0, introDuration], [48, 0], easedIntro) : 0,
+                scale: interpolate(frame, [0, introDuration], [1.06, 1.0], easedIntro),
+                blur: interpolate(frame, [0, introDuration], [6, 0], easedIntro),
+                brightness: interpolate(frame, [0, settle], [1.14, 1.0], easedIntro),
             };
         case 'tilt_whip':
             return {
-                x: interpolate(frame, [0, introDuration], [110 * dir, 0], easedIntro),
-                rotate: interpolate(frame, [0, introDuration], [4.5 * dir, 0], easedIntro),
+                x: interpolate(frame, [0, introDuration], [82 * dir, 0], easedIntro),
+                y: ver === 'v3' ? interpolate(frame, [0, introDuration], [44, 0], easedIntro) : 0,
+                rotate: interpolate(frame, [0, introDuration], [3.6 * dir, 0], easedIntro),
                 scale: interpolate(frame, [0, introDuration], [1.14, 1.0], easedIntro),
-                blur: interpolate(frame, [0, introDuration], [9, 0], easedIntro),
+                blur: interpolate(frame, [0, introDuration], [6, 0], easedIntro),
             };
         case 'split_wipe':
             return {
-                x: ver === 'v3' ? 0 : interpolate(frame, [0, introDuration], [50 * dir, 0], easedIntro),
-                y: ver === 'v3' ? interpolate(frame, [0, introDuration], [50, 0], easedIntro) : 0,
-                scale: interpolate(frame, [0, introDuration], [1.06, 1.0], easedIntro),
-                brightness: interpolate(frame, [0, settle], [1.18, 1.0], easedIntro),
+                x: ver === 'v3' ? 0 : interpolate(frame, [0, introDuration], [38 * dir, 0], easedIntro),
+                y: ver === 'v3' ? interpolate(frame, [0, introDuration], [38, 0], easedIntro) : 0,
+                scale: interpolate(frame, [0, introDuration], [1.05, 1.0], easedIntro),
+                brightness: interpolate(frame, [0, settle], [1.1, 1.0], easedIntro),
             };
         case 'iris_pop': {
             const popSpring = spring({
                 fps,
                 frame,
-                config: { damping: 14, mass: 0.7, stiffness: 220 },
+                config: { damping: 16, mass: 0.7, stiffness: 220 },
             });
             return {
-                scale: interpolate(popSpring, [0, 1], [ver === 'v2' ? 1.18 : 0.9, 1.0], { extrapolateRight: 'clamp' }),
-                blur: interpolate(frame, [0, settle], [6, 0], easedIntro),
-                brightness: interpolate(frame, [0, settle], [1.22, 1.0], easedIntro),
+                scale: interpolate(popSpring, [0, 1], [ver === 'v2' ? 1.15 : 1.08, 1.0], { extrapolateRight: 'clamp' }),
+                blur: interpolate(frame, [0, settle], [4, 0], easedIntro),
+                brightness: interpolate(frame, [0, settle], [1.12, 1.0], easedIntro),
             };
         }
         case 'zoom_flash':
@@ -620,58 +630,58 @@ const computeInFx = (
             const settleSpring = spring({
                 fps,
                 frame,
-                config: { damping: 16, mass: 0.75, stiffness: 210 },
+                config: { damping: 17, mass: 0.75, stiffness: 210 },
             });
             return {
-                scale: interpolate(settleSpring, [0, 1], [ver === 'v2' ? 1.14 : 1.09, 1.0], { extrapolateRight: 'clamp' }),
-                blur: interpolate(frame, [0, settle], [7, 0], easedIntro),
-                brightness: interpolate(frame, [0, settle], [1.32, 1.0], easedIntro),
+                scale: interpolate(settleSpring, [0, 1], [ver === 'v2' ? 1.13 : ver === 'v3' ? 1.06 : 1.09, 1.0], { extrapolateRight: 'clamp' }),
+                blur: interpolate(frame, [0, settle], [5, 0], easedIntro),
+                brightness: interpolate(frame, [0, settle], [1.18, 1.0], easedIntro),
             };
         }
         case 'glitch': {
             const amp = 1 - interpolate(frame, [0, introDuration], [0, 1], CLAMP);
-            return { ...glitchFx(frame, amp * (ver === 'v2' ? 1.25 : 1)), brightness: 1 + amp * 0.25 };
+            return { ...glitchFx(frame, amp * (ver === 'v2' ? 1.18 : ver === 'v3' ? 0.85 : 1)), brightness: 1 + amp * 0.14 };
         }
         case 'blur_zoom':
             return {
-                scale: interpolate(frame, [0, introDuration], [ver === 'v2' ? 0.86 : 1.28, 1.0], easedIntro),
-                blur: interpolate(frame, [0, introDuration], [14, 0], easedIntro),
-                brightness: interpolate(frame, [0, introDuration], [1.2, 1.0], easedIntro),
+                scale: interpolate(frame, [0, introDuration], [ver === 'v2' ? 1.12 : ver === 'v3' ? 1.06 : 1.18, 1.0], easedIntro),
+                blur: interpolate(frame, [0, introDuration], [ver === 'v3' ? 8 : 11, 0], easedIntro),
+                brightness: interpolate(frame, [0, introDuration], [1.08, 1.0], easedIntro),
             };
         case 'push_up':
             return {
-                y: interpolate(frame, [0, introDuration], [260 * dir, 0], easedIntro),
-                scale: ver === 'v3' ? interpolate(frame, [0, introDuration], [1.06, 1.0], easedIntro) : 1,
-                blur: interpolate(frame, [0, introDuration], [6, 0], easedIntro),
-                brightness: interpolate(frame, [0, introDuration], [0.85, 1.0], easedIntro),
+                y: interpolate(frame, [0, introDuration], [(ver === 'v3' ? 185 : 150) * dir, 0], easedIntro),
+                scale: interpolate(frame, [0, introDuration], [ver === 'v3' ? 1.08 : 1.04, 1.0], easedIntro),
+                blur: interpolate(frame, [0, introDuration], [5, 0], easedIntro),
+                brightness: interpolate(frame, [0, introDuration], [0.92, 1.0], easedIntro),
             };
         case 'flash_cut':
             return {
-                scale: interpolate(frame, [0, Math.round(0.14 * fps)], [1.05, 1.0], easedIntro),
-                brightness: interpolate(frame, [0, Math.round(0.14 * fps)], [2.4, 1.0], easedIntro),
+                scale: interpolate(frame, [0, Math.round(0.1 * fps)], [1.03, 1.0], easedIntro),
+                brightness: interpolate(frame, [0, Math.round(0.1 * fps)], [1.34, 1.0], easedIntro),
             };
         case 'shutter':
             return {
-                scale: interpolate(frame, [0, introDuration], [1.05, 1.0], easedIntro),
-                brightness: interpolate(frame, [0, introDuration], [0.4, 1.0], easedIntro),
+                scale: interpolate(frame, [0, introDuration], [1.04, 1.0], easedIntro),
+                brightness: interpolate(frame, [0, introDuration], [0.72, 1.0], easedIntro),
             };
         default:
             return {
-                scale: interpolate(frame, [0, Math.round(0.1 * fps)], [1.03, 1.0], easedIntro),
-                brightness: interpolate(frame, [0, Math.round(0.08 * fps)], [1.16, 1.0], easedIntro),
+                scale: interpolate(frame, [0, Math.round(0.1 * fps)], [1.02, 1.0], easedIntro),
+                brightness: interpolate(frame, [0, Math.round(0.08 * fps)], [1.08, 1.0], easedIntro),
             };
     }
 };
 
-// Glitch dipakai dua arah (keluar: amp naik, masuk: amp turun) dengan formula yang sama.
+// Glitch dipakai dua arah (keluar: amp naik, masuk: amp turun) dengan pergeseran terkontrol.
 const glitchFx = (frame: number, amp: number): Partial<TransitionFx> => ({
-    x: (frameNoise(frame) - 0.5) * 2 * amp * 46,
-    y: (frameNoise(frame + 91) - 0.5) * amp * 14,
-    scale: 1 + amp * 0.03 * frameNoise(frame + 53),
-    hue: (frameNoise(frame + 37) - 0.5) * amp * 70,
-    contrast: 1 + amp * 0.35,
-    saturate: 1 + amp * 0.8,
-    blur: amp * 1.5,
+    x: (frameNoise(frame) - 0.5) * 2 * amp * 28,
+    y: (frameNoise(frame + 91) - 0.5) * amp * 10,
+    scale: 1.04 + amp * 0.03 * frameNoise(frame + 53),
+    hue: (frameNoise(frame + 37) - 0.5) * amp * 24,
+    contrast: 1 + amp * 0.22,
+    saturate: 1 + amp * 0.35,
+    blur: amp * 1.2,
 });
 
 // Gabungkan efek keluar + masuk. Di luar jendelanya masing-masing, hasil interpolate yang
@@ -953,10 +963,19 @@ const FootageClip: React.FC<{
             boxShadow: '0 4px 16px rgba(0,0,0,0.45)',
         };
 
+        // Kompensasi overscale otomatis agar translasi (x/y), rotasi, dan radius blur tidak pernah mengekspos celah hitam di tepi frame 1080x1920
+        const totalTranslateY = driftY + fx.y;
+        const rotRad = (Math.abs(fx.rotate) * Math.PI) / 180;
+        const rotCoverScale = rotRad > 0.0001 ? Math.cos(rotRad) + Math.sin(rotRad) * (1920 / 1080) : 1;
+        const padScaleX = (2 * (Math.abs(fx.x) + fx.blur * 2.2)) / 1080;
+        const padScaleY = (2 * (Math.abs(totalTranslateY) + fx.blur * 2.2)) / 1920;
+        const minSafeCoverScale = rotCoverScale + Math.max(padScaleX, padScaleY);
+        const finalClipScale = Math.max(minSafeCoverScale, kenBurnsScale * fx.scale * keywordPunch);
+
         return (
             <AbsoluteFill
                 style={{
-                    transform: `scale(${kenBurnsScale * fx.scale * keywordPunch}) translateX(${fx.x}px) translateY(${driftY + fx.y}px) rotate(${fx.rotate}deg)`,
+                    transform: `translate3d(${fx.x}px, ${totalTranslateY}px, 0) rotate(${fx.rotate}deg) scale(${finalClipScale})`,
                     filter: [
                         `brightness(${fx.brightness})`,
                         fx.blur > 0 ? `blur(${fx.blur}px)` : '',
@@ -1119,22 +1138,39 @@ const TransitionOverlay: React.FC<{
     const pulse = interpolate(frame, [0, midPoint, totalFrames], [0, 1, 0], CLAMP);
 
     if (type === 'split_wipe') {
-        const sweep = interpolate(frame, [0, totalFrames], [-15, 115], CLAMP);
-        const angle = version === 'v2' ? -16 : version === 'v3' ? 90 : 0;
+        const sweep = interpolate(frame, [0, totalFrames], [-12, 112], CLAMP);
+        if (version === 'v3') {
+            return (
+                <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'hidden' }}>
+                    <div
+                        style={{
+                            position: 'absolute',
+                            left: 0,
+                            right: 0,
+                            top: `${sweep}%`,
+                            height: 28,
+                            marginTop: -14,
+                            background: `linear-gradient(180deg, transparent 0%, ${accent} 58%, #FFFFFF 82%, transparent 100%)`,
+                            opacity: Math.min(1, pulse * 1.45),
+                        }}
+                    />
+                </AbsoluteFill>
+            );
+        }
+        const angle = version === 'v2' ? -14 : 0;
         return (
             <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'hidden' }}>
                 <div
                     style={{
                         position: 'absolute',
-                        top: '-25%',
-                        bottom: '-25%',
+                        top: '-22%',
+                        bottom: '-22%',
                         left: `${sweep}%`,
-                        width: 90,
-                        marginLeft: -45,
-                        background: `linear-gradient(90deg, transparent 0%, ${accent} 45%, #FFFFFF 50%, ${indicator} 55%, transparent 100%)`,
-                        boxShadow: `0 0 32px 6px ${accent}`,
+                        width: 28,
+                        marginLeft: -14,
+                        background: `linear-gradient(90deg, transparent 0%, ${accent} 58%, #FFFFFF 82%, transparent 100%)`,
                         transform: `rotate(${angle}deg)`,
-                        opacity: Math.min(1, pulse * 1.5),
+                        opacity: Math.min(1, pulse * 1.45),
                     }}
                 />
             </AbsoluteFill>
@@ -1142,16 +1178,17 @@ const TransitionOverlay: React.FC<{
     }
 
     if (type === 'iris_pop') {
-        const radius = interpolate(frame, [0, midPoint, totalFrames], [85, 8, 110], {
+        const radius = interpolate(frame, [0, midPoint, totalFrames], [92, 16, 108], {
             easing: theme.easings.outExpo,
             ...CLAMP,
         });
+        const centerY = version === 'v2' ? '38%' : version === 'v3' ? '62%' : '50%';
         return (
             <AbsoluteFill
                 style={{
                     pointerEvents: 'none',
-                    background: `radial-gradient(circle at 50% 50%, transparent ${radius}%, ${accent} ${radius + 2}%, rgba(9, 10, 15, 0.92) ${radius + 12}%)`,
-                    opacity: pulse * 0.9,
+                    background: `radial-gradient(circle at 50% ${centerY}, transparent ${radius}%, ${accent} ${radius + 0.9}%, rgba(10, 11, 14, 0.84) ${radius + 6}%)`,
+                    opacity: pulse * 0.78,
                 }}
             />
         );
@@ -1159,7 +1196,8 @@ const TransitionOverlay: React.FC<{
 
     if (type === 'tilt_whip') {
         const dir = version === 'v2' ? -1 : 1;
-        const streakX = interpolate(frame, [0, totalFrames], [-120 * dir, 120 * dir], CLAMP);
+        const streakX = interpolate(frame, [0, totalFrames], [-115 * dir, 115 * dir], CLAMP);
+        const angle = version === 'v3' ? 18 : 12 * dir;
         return (
             <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'hidden' }}>
                 <div
@@ -1168,11 +1206,11 @@ const TransitionOverlay: React.FC<{
                         top: '-20%',
                         bottom: '-20%',
                         left: `${streakX}%`,
-                        width: '75%',
-                        background: `linear-gradient(90deg, transparent 0%, ${accent} 45%, #FFFFFF 50%, transparent 100%)`,
-                        opacity: pulse * 0.72,
-                        filter: 'blur(18px)',
-                        transform: `rotate(${14 * dir}deg)`,
+                        width: '56%',
+                        background: `linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.18) 38%, ${accent} 52%, rgba(255, 255, 255, 0.42) 64%, transparent 100%)`,
+                        opacity: pulse * 0.56,
+                        filter: 'blur(14px)',
+                        transform: `rotate(${angle}deg)`,
                     }}
                 />
             </AbsoluteFill>
@@ -1180,14 +1218,15 @@ const TransitionOverlay: React.FC<{
     }
 
     if (type === 'glitch') {
-        const bars = Array.from({ length: 7 }, (_, i) => {
+        const sliceCount = version === 'v2' ? 8 : version === 'v3' ? 4 : 6;
+        const bars = Array.from({ length: sliceCount }, (_, i) => {
             const seed = frame * 7 + i * 13;
             return {
-                top: frameNoise(seed) * 96,
-                height: 1.5 + frameNoise(seed + 3) * 8,
-                shift: (frameNoise(seed + 5) - 0.5) * 36,
-                visible: frameNoise(seed + 9) > 0.3,
-                color: i % 2 === 0 ? '#00FFF0' : '#FF2BD6',
+                top: frameNoise(seed) * 94,
+                height: version === 'v3' ? 4 + frameNoise(seed + 3) * 10 : 1.5 + frameNoise(seed + 3) * 5,
+                shift: (frameNoise(seed + 5) - 0.5) * 28,
+                visible: frameNoise(seed + 9) > 0.34,
+                color: i % 3 === 0 ? accent : i % 3 === 1 ? '#FFFFFF' : 'rgba(239, 68, 68, 0.8)',
             };
         });
         return (
@@ -1203,37 +1242,25 @@ const TransitionOverlay: React.FC<{
                                 top: `${b.top}%`,
                                 height: `${b.height}%`,
                                 background: b.color,
-                                opacity: pulse * 0.4,
+                                opacity: pulse * 0.32,
                             }}
                         />
                     ) : null
                 )}
-                {/* Kilatan statis tipis di puncak */}
-                <AbsoluteFill style={{ background: '#FFFFFF', opacity: pulse * pulse * 0.12 }} />
+                <AbsoluteFill style={{ background: '#FFFFFF', opacity: pulse * pulse * 0.08 }} />
             </AbsoluteFill>
         );
     }
 
     if (type === 'blur_zoom') {
-        const grow = interpolate(frame, [0, totalFrames], [0.9, 1.4], CLAMP);
+        const vignetteAlpha = version === 'v3' ? 0.34 : 0.46;
         return (
             <AbsoluteFill style={{ pointerEvents: 'none', mixBlendMode: 'screen', overflow: 'hidden' }}>
-                {/* Speed lines radial yang memudar di tengah */}
                 <AbsoluteFill
                     style={{
                         background:
-                            'repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0) 0deg 3.2deg, rgba(255,255,255,0.4) 3.6deg 4deg)',
-                        WebkitMaskImage: 'radial-gradient(circle at 50% 50%, transparent 18%, #000 82%)',
-                        maskImage: 'radial-gradient(circle at 50% 50%, transparent 18%, #000 82%)',
-                        opacity: pulse * 0.7,
-                        transform: `scale(${grow})`,
-                    }}
-                />
-                <AbsoluteFill
-                    style={{
-                        background:
-                            'radial-gradient(circle at 50% 50%, rgba(255,255,255,0) 30%, rgba(255,255,255,0.5) 100%)',
-                        opacity: pulse * 0.55,
+                            `radial-gradient(circle at 50% 50%, rgba(255, 253, 248, 0) 38%, rgba(255, 253, 248, 0.34) 82%, ${accent} 135%)`,
+                        opacity: pulse * vignetteAlpha,
                     }}
                 />
             </AbsoluteFill>
@@ -1241,8 +1268,8 @@ const TransitionOverlay: React.FC<{
     }
 
     if (type === 'push_up') {
-        // Garis aksen menyapu naik mengikuti arah geser klip
-        const lineY = interpolate(frame, [0, totalFrames], [112, -12], CLAMP);
+        const dir = version === 'v2' ? -1 : 1;
+        const lineY = interpolate(frame, [0, totalFrames], dir > 0 ? [108, -8] : [-8, 108], CLAMP);
         return (
             <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'hidden' }}>
                 <div
@@ -1251,11 +1278,11 @@ const TransitionOverlay: React.FC<{
                         left: 0,
                         right: 0,
                         top: `${lineY}%`,
-                        height: 140,
-                        marginTop: -70,
-                        background: `linear-gradient(180deg, transparent 0%, rgba(255,255,255,0.18) 45%, ${theme.colors.indicatorColor} 50%, rgba(255,255,255,0.18) 55%, transparent 100%)`,
-                        opacity: Math.min(1, pulse * 1.4) * 0.7,
-                        filter: 'blur(10px)',
+                        height: 44,
+                        marginTop: -22,
+                        background: `linear-gradient(180deg, transparent 0%, rgba(255,255,255,0.22) 44%, ${indicator} 50%, rgba(255,255,255,0.22) 56%, transparent 100%)`,
+                        opacity: Math.min(1, pulse * 1.35) * 0.58,
+                        filter: 'blur(4px)',
                     }}
                 />
             </AbsoluteFill>
@@ -1263,29 +1290,77 @@ const TransitionOverlay: React.FC<{
     }
 
     if (type === 'flash_cut') {
-        const flash = interpolate(
-            frame,
-            [0, midPoint - 1, midPoint, midPoint + 4, totalFrames],
-            [0, 0.5, 0.95, 0.2, 0],
-            CLAMP
-        );
-        return <AbsoluteFill style={{ pointerEvents: 'none', background: '#FFFFFF', opacity: flash }} />;
+        const flash =
+            version === 'v3'
+                ? interpolate(
+                    frame,
+                    [0, Math.max(1, midPoint - 3), Math.max(2, midPoint - 1), midPoint + 1, midPoint + 4, totalFrames],
+                    [0, 0.45, 0.12, 0.58, 0.08, 0],
+                    CLAMP
+                )
+                : interpolate(
+                    frame,
+                    [0, Math.max(1, midPoint - 2), midPoint, Math.min(totalFrames, midPoint + 3), totalFrames],
+                    [0, 0.18, 0.62, 0.14, 0],
+                    CLAMP
+                );
+        const bg =
+            version === 'v2'
+                ? `radial-gradient(circle at 50% 50%, #FFFDF8 30%, ${accent} 130%)`
+                : '#FFFDF8';
+        return <AbsoluteFill style={{ pointerEvents: 'none', background: bg, opacity: flash }} />;
     }
 
     if (type === 'shutter') {
-        // Dua lembar rana: menutup menuju tengah (inCubic) lalu membuka (outExpo)
-        const closing = interpolate(frame, [0, midPoint], [0, 50], {
+        // Dua bilah rana kamera matte presisi: menutup ke tengah lalu membuka cepat (tanpa neon glow)
+        const closing = interpolate(frame, [0, midPoint], [0, 50.5], {
             easing: theme.easings.inCubic,
             ...CLAMP,
         });
-        const opening = interpolate(frame, [midPoint, totalFrames], [50, 0], {
+        const opening = interpolate(frame, [midPoint, totalFrames], [50.5, 0], {
             easing: theme.easings.outExpo,
             ...CLAMP,
         });
         const h = frame < midPoint ? closing : opening;
-        const edge = `0 0 18px 4px ${theme.colors.indicatorColor}`;
+        const hairline = h > 1 ? `1.5px solid ${indicator}` : 'none';
+
+        if (version === 'v2') {
+            return (
+                <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'hidden' }}>
+                    <div
+                        style={{
+                            position: 'absolute',
+                            top: 0,
+                            bottom: 0,
+                            left: 0,
+                            width: `${h}%`,
+                            background: '#0A0A0C',
+                            borderRight: hairline,
+                        }}
+                    />
+                    <div
+                        style={{
+                            position: 'absolute',
+                            top: 0,
+                            bottom: 0,
+                            right: 0,
+                            width: `${h}%`,
+                            background: '#0A0A0C',
+                            borderLeft: hairline,
+                        }}
+                    />
+                </AbsoluteFill>
+            );
+        }
+
         return (
-            <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'hidden' }}>
+            <AbsoluteFill
+                style={{
+                    pointerEvents: 'none',
+                    overflow: 'hidden',
+                    transform: version === 'v3' ? 'rotate(-10deg) scale(1.22)' : undefined,
+                }}
+            >
                 <div
                     style={{
                         position: 'absolute',
@@ -1293,8 +1368,8 @@ const TransitionOverlay: React.FC<{
                         left: 0,
                         right: 0,
                         height: `${h}%`,
-                        background: '#050505',
-                        boxShadow: h > 0.5 ? edge : 'none',
+                        background: '#0A0A0C',
+                        borderBottom: hairline,
                     }}
                 />
                 <div
@@ -1304,8 +1379,8 @@ const TransitionOverlay: React.FC<{
                         left: 0,
                         right: 0,
                         height: `${h}%`,
-                        background: '#050505',
-                        boxShadow: h > 0.5 ? edge : 'none',
+                        background: '#0A0A0C',
+                        borderTop: hairline,
                     }}
                 />
             </AbsoluteFill>
@@ -1314,31 +1389,23 @@ const TransitionOverlay: React.FC<{
 
     if (type === 'whip_pan') {
         const dir = version === 'v2' ? -1 : 1;
-        const streakX = interpolate(frame, [0, totalFrames], [-120 * dir, 120 * dir], {
-            extrapolateLeft: 'clamp',
-            extrapolateRight: 'clamp',
-        });
-        const streakOpacity = interpolate(
-            frame,
-            [0, midPoint, totalFrames],
-            [0, 0.75, 0],
-            { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
-        );
-        const tiltDeg = version === 'v3' ? -10 : 0;
+        const streakX = interpolate(frame, [0, totalFrames], [-115 * dir, 115 * dir], CLAMP);
+        const streakOpacity = interpolate(frame, [0, midPoint, totalFrames], [0, 0.55, 0], CLAMP);
+        const tiltDeg = version === 'v3' ? -9 : 0;
 
         return (
             <AbsoluteFill style={{ pointerEvents: 'none', overflow: 'hidden' }}>
                 <div
                     style={{
                         position: 'absolute',
-                        top: '-10%',
-                        bottom: '-10%',
+                        top: '-12%',
+                        bottom: '-12%',
                         left: `${streakX}%`,
-                        width: '70%',
-                        background: `linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.2) 30%, ${indicator} 50%, rgba(255, 255, 255, 0.45) 60%, transparent 100%)`,
+                        width: '55%',
+                        background: `linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.16) 34%, ${indicator} 50%, rgba(255, 255, 255, 0.36) 62%, transparent 100%)`,
                         opacity: streakOpacity,
-                        filter: 'blur(16px)',
-                        transform: `skewX(${-20 * dir}deg) rotate(${tiltDeg}deg)`,
+                        filter: 'blur(14px)',
+                        transform: `skewX(${-14 * dir}deg) rotate(${tiltDeg}deg)`,
                     }}
                 />
             </AbsoluteFill>
@@ -1346,88 +1413,51 @@ const TransitionOverlay: React.FC<{
     }
 
     if (type === 'light_leak') {
-        const leakOpacity = interpolate(
-            frame,
-            [0, midPoint, totalFrames],
-            [0, 0.65, 0],
-            { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
-        );
-        const leakScale = interpolate(frame, [0, totalFrames], [0.8, 1.35], {
-            extrapolateLeft: 'clamp',
-            extrapolateRight: 'clamp',
-        });
+        const leakOpacity = interpolate(frame, [0, midPoint, totalFrames], [0, 0.52, 0], CLAMP);
+        const leakScale = interpolate(frame, [0, totalFrames], [0.86, 1.28], CLAMP);
+        const originPos =
+            version === 'v2' ? '78% 26%' : version === 'v3' ? '74% 76%' : '24% 28%';
 
         return (
             <AbsoluteFill style={{ pointerEvents: 'none', mixBlendMode: 'screen' }}>
                 <div
                     style={{
                         position: 'absolute',
-                        top: '-20%',
-                        left: '-20%',
-                        width: '140%',
-                        height: '140%',
-                        background: `radial-gradient(ellipse at 40% 40%, rgba(255, 255, 255, 0.95) 0%, ${accent} 35%, rgba(255, 200, 120, 0.4) 55%, transparent 75%)`,
+                        top: '-18%',
+                        left: '-18%',
+                        width: '136%',
+                        height: '136%',
+                        background: `radial-gradient(ellipse at ${originPos}, rgba(255, 252, 245, 0.92) 0%, ${accent} 34%, rgba(255, 206, 138, 0.32) 56%, transparent 74%)`,
                         opacity: leakOpacity,
                         transform: `scale(${leakScale})`,
-                        filter: 'blur(32px)',
+                        filter: 'blur(28px)',
                     }}
                 />
             </AbsoluteFill>
         );
     }
 
-    // Default: 'zoom_flash' (Cinematic Zoom Punch + Optical Lens Flare Flash)
+    // Default: 'zoom_flash' (Optical Exposure Bloom bersih tanpa garis laser di tengah wajah/produk)
     const flashOpacity = interpolate(
         frame,
-        [0, midPoint - 2, midPoint, midPoint + 3, totalFrames],
-        [0, 0.28, 0.72, 0.35, 0],
-        { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
+        [0, Math.max(1, midPoint - 2), midPoint, Math.min(totalFrames, midPoint + 3), totalFrames],
+        [0, 0.22, 0.58, 0.24, 0],
+        CLAMP
     );
-
-    const flareScale = interpolate(
-        frame,
-        [0, midPoint, totalFrames],
-        [0.6, 1.15, 1.45],
-        { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
-    );
-
-    const beamWidth = interpolate(
-        frame,
-        [midPoint - 3, midPoint, midPoint + 4],
-        [10, 100, 10],
-        { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
-    );
+    const flareScale = interpolate(frame, [0, midPoint, totalFrames], [0.75, 1.12, 1.32], CLAMP);
+    const focalPoint =
+        version === 'v2' ? '32% 30%' : version === 'v3' ? '50% 68%' : '50% 46%';
 
     return (
         <AbsoluteFill style={{ pointerEvents: 'none', mixBlendMode: 'screen' }}>
-            {/* Center optical flash glow */}
             <div
                 style={{
                     position: 'absolute',
-                    top: '25%',
-                    left: '5%',
-                    right: '5%',
-                    height: '50%',
-                    background: `radial-gradient(circle at 50% 50%, #FFFFFF 0%, ${theme.colors.indicatorColor} 30%, ${theme.colors.accent} 55%, transparent 75%)`,
+                    inset: '-10%',
+                    background: `radial-gradient(circle at ${focalPoint}, #FFFDF8 0%, rgba(255, 253, 248, 0.72) 26%, ${accent} 58%, transparent 78%)`,
                     opacity: flashOpacity,
                     transform: `scale(${flareScale})`,
-                    filter: 'blur(26px)',
-                }}
-            />
-
-            {/* Horizontal anamorphic lens flare streak */}
-            <div
-                style={{
-                    position: 'absolute',
-                    top: '50%',
-                    left: `${50 - beamWidth / 2}%`,
-                    width: `${beamWidth}%`,
-                    height: 8,
-                    marginTop: -4,
-                    background: `linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.85) 30%, #FFFFFF 50%, rgba(255, 255, 255, 0.85) 70%, transparent 100%)`,
-                    boxShadow: `0 0 24px 8px ${theme.colors.indicatorColor}`,
-                    opacity: flashOpacity * 1.3,
-                    filter: 'blur(2px)',
+                    filter: 'blur(24px)',
                 }}
             />
         </AbsoluteFill>
@@ -2391,7 +2421,7 @@ export const AffiliateVideo: React.FC<AffiliateProps> = ({
     // - Jika unmuteHook (Mode B: YouTube podcast hook), voiceover mulai setelah hook selesai (hookDuration).
     // - Jika video produk standar (Mode A), voiceover mulai dari detik 0 (0 frame).
     const voStartFrame =
-        voiceOverDelaySec !== undefined
+        voiceOverDelaySec !== undefined && voiceOverDelaySec > 0
             ? Math.round(voiceOverDelaySec * fps)
             : unmuteHook
                 ? hookDuration
@@ -2826,16 +2856,26 @@ export const AffiliateVideo: React.FC<AffiliateProps> = ({
                     )
                 )}
                 {(hookCaptions || hookSubtitle || (hookSubtitles && hookSubtitles.length > 0)) && (
-                    <HookSubtitle
-                        text={hookSubtitle}
-                        subtitles={hookSubtitles}
-                        captions={hookCaptions as Caption[] | undefined}
-                        durationInFrames={hookDuration}
-                        theme={theme}
-                        karaokeHighlight={karaokeHighlight}
-                        captionStyle={captionStyle}
-                        captionVariant={captionVariant}
-                    />
+                    useNewSubtitle && hookCaptions && hookCaptions.length > 0 ? (
+                        <AffiliateSubtitles
+                            variant={finalSubtitleStyle}
+                            words={toSubWords(hookCaptions)}
+                            palette={finalPalette}
+                        />
+                    ) : (
+                        <HookSubtitle
+                            text={hookSubtitle}
+                            subtitles={hookSubtitles}
+                            captions={hookCaptions as Caption[] | undefined}
+                            durationInFrames={hookDuration}
+                            theme={theme}
+                            karaokeHighlight={karaokeHighlight}
+                            captionStyle={captionStyle}
+                            captionVariant={captionVariant}
+                            accentColor={finalPaletteName !== 'minimal' ? finalPalette.accent : undefined}
+                            accentTextColor={finalPaletteName !== 'minimal' ? finalPalette.accentInk : '#111111'}
+                        />
+                    )
                 )}
             </Sequence>
 
@@ -2993,6 +3033,7 @@ export const AffiliateVideo: React.FC<AffiliateProps> = ({
                             captionStyle={captionStyle}
                             captionVariant={captionVariant}
                             accentColor={finalPaletteName !== 'minimal' ? finalPalette.accent : undefined}
+                            accentTextColor={finalPaletteName !== 'minimal' ? finalPalette.accentInk : '#111111'}
                             // Naikkan caption saat kartu CTA muncul supaya keduanya tidak bersentuhan.
                             liftFromFrame={ctaStartFrame - voStartFrame}
                             liftPx={CAPTION_LIFT_IN_CTA}

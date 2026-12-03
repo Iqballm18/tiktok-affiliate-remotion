@@ -1,6 +1,7 @@
 import { transcribe, toCaptions, downloadWhisperModel, installWhisperCpp } from '@remotion/install-whisper-cpp';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 /**
@@ -62,14 +63,15 @@ await downloadWhisperModel({
   printOutput: true,
 });
 
-// 3. Ekstrak audio ke 16kHz mono WAV via ffmpeg
-const tempWav = path.resolve(`temp_audio_${Date.now()}_${Math.random().toString(36).substring(7)}.wav`);
+// 3. Ekstrak audio ke 16kHz mono WAV via ffmpeg di direktori temp OS
+const tempWav = path.join(os.tmpdir(), `temp_audio_${Date.now()}_${Math.random().toString(36).substring(7)}.wav`);
 console.log(`[AUDIO] Mengekstrak audio ke 16kHz mono WAV...`);
 try {
-  execSync(`ffmpeg -i "${inputFile}" -ar 16000 -ac 1 -c:a pcm_s16le "${tempWav}" -y`, {
+  execFileSync('ffmpeg', ['-i', inputFile, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', tempWav, '-y'], {
     stdio: 'ignore',
   });
 } catch (e) {
+  try { if (fs.existsSync(tempWav)) fs.unlinkSync(tempWav); } catch (_) { }
   console.error(`[ERROR] Gagal mengekstrak audio dengan ffmpeg:`, e.message);
   process.exit(1);
 }

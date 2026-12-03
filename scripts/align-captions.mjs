@@ -7,7 +7,12 @@
 
 function cleanWord(w) {
   if (!w || typeof w !== 'string') return '';
-  return w.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return w
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, 'dan')
+    .replace(/%/g, 'persen')
+    .replace(/[^a-z0-9]/g, '');
 }
 
 function levenshtein(a, b) {
@@ -248,16 +253,38 @@ export function alignWhisperWithScript(whisperWords, referenceScript) {
       // Whisper heard a filler word that is NOT in the script (e.g. "uh", "eh")
       // We safely omit it from captions so subtitle stays clean!
     } else if (step.type === 'skip-ref') {
-      // A word in reference was not picked up by Whisper
-      // If previous word exists, interpolate timestamp
+      // A word in reference was not picked up by Whisper: interpolate monotonic timestamp
       const ref = refTokens[step.i];
       const prevWord = alignedWords[alignedWords.length - 1];
+      const stepIdx = path.indexOf(step);
+      let nextStartMs = Infinity;
+      for (let k = stepIdx + 1; k < path.length; k++) {
+        if (path[k].j !== undefined && whisperWords[path[k].j]) {
+          nextStartMs = whisperWords[path[k].j].startMs;
+          break;
+        }
+      }
       if (prevWord) {
+        const sMs = prevWord.endMs;
+        const maxEnd = Number.isFinite(nextStartMs) ? Math.max(sMs + 60, nextStartMs) : sMs + 280;
+        const eMs = Math.min(sMs + 260, maxEnd);
         alignedWords.push({
           text: ' ' + ref.display,
-          startMs: prevWord.endMs,
-          endMs: prevWord.endMs + 300,
-          timestampMs: prevWord.endMs + 150,
+          startMs: sMs,
+          endMs: eMs,
+          timestampMs: Math.round((sMs + eMs) / 2),
+          confidence: 0.8,
+          isCorrected: true,
+        });
+      } else {
+        const firstWhisperStart = Number.isFinite(nextStartMs) ? nextStartMs : (whisperWords[0]?.startMs ?? 260);
+        const eMs = Math.max(120, firstWhisperStart);
+        const sMs = Math.max(0, eMs - 240);
+        alignedWords.push({
+          text: ' ' + ref.display,
+          startMs: sMs,
+          endMs: eMs,
+          timestampMs: Math.round((sMs + eMs) / 2),
           confidence: 0.8,
           isCorrected: true,
         });

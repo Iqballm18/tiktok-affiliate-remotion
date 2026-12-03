@@ -5,6 +5,12 @@ import {
   calculateAffiliateMetadata,
   defaultAffiliateProps,
 } from "./AffiliateVideo";
+import {
+  FrameAffiliateVideo,
+  frameAffiliateSchema,
+  calculateFrameAffiliateMetadata,
+  defaultFrameAffiliateProps,
+} from "./FrameAffiliateVideo";
 import { StyleGallery, GALLERY_DURATION } from "./affiliate-styles/StyleGallery";
 
 // Each <Composition> is an entry in the sidebar!
@@ -41,6 +47,17 @@ export const RemotionRoot: React.FC = () => {
         width={1080}
         height={1920}
         defaultProps={defaultAffiliateProps}
+      />
+      <Composition
+        id="FrameAffiliate"
+        component={FrameAffiliateVideo}
+        calculateMetadata={calculateFrameAffiliateMetadata}
+        schema={frameAffiliateSchema}
+        durationInFrames={12 * 60}
+        fps={60}
+        width={1080}
+        height={1920}
+        defaultProps={defaultFrameAffiliateProps}
       />
       <Still
         id="VideoCover"

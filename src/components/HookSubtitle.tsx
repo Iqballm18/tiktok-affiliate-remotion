@@ -1,6 +1,6 @@
 import React from 'react';
 import { useCurrentFrame, useVideoConfig, spring, interpolate, Easing } from 'remotion';
-import { Caption, createTikTokStyleCaptions } from '@remotion/captions';
+import { Caption } from '@remotion/captions';
 import { ThemeDefinition } from '../theme';
 import { FONT } from '../load-hook-fonts';
 import { VariantVersion, resolveVariantVersion } from '../presets';
@@ -115,6 +115,8 @@ export interface HookSubtitleProps {
     liftPx?: number;
     /** Override warna aksen opsional agar selaras dengan seluruh swatch palet Studio. */
     accentColor?: string;
+    /** Override warna teks di atas blok aksen agar kontras WCAG AA terjaga di semua tema. */
+    accentTextColor?: string;
 }
 
 interface ProcessedChunk {
@@ -165,6 +167,103 @@ const accentFor = (theme: ThemeDefinition): string => {
     return theme.colors.accent || '#FFC83D';
 };
 
+const pickContrastInk = (hexColor: string): string => {
+    const clean = (hexColor || '').replace('#', '').trim();
+    if (clean.length !== 6) return '#111111';
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    const toLin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+    const lum = 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+    return lum > 0.34 ? '#111111' : '#FFFFFF';
+};
+
+interface TimedWordToken {
+    text: string;
+    fromMs: number;
+    toMs: number;
+}
+
+interface TimedCaptionPage {
+    startMs: number;
+    endMs: number;
+    tokens: TimedWordToken[];
+}
+
+const buildSentenceAwarePages = (rawCaptions: Caption[]): TimedCaptionPage[] => {
+    const normalized: TimedWordToken[] = [];
+    for (const item of rawCaptions) {
+        const clean = String(item.text || '').trim();
+        if (!clean) continue;
+        const fromMs = Number(item.startMs) || 0;
+        const toMs = Math.max(fromMs + 40, Number(item.endMs) || fromMs + 240);
+        if (/^[.,!?;:'")]+$/.test(clean) && normalized.length > 0) {
+            const prev = normalized[normalized.length - 1];
+            prev.text += clean;
+            prev.toMs = Math.max(prev.toMs, toMs);
+        } else {
+            normalized.push({ text: clean, fromMs, toMs });
+        }
+    }
+    if (normalized.length === 0) return [];
+
+    const pages: TimedCaptionPage[] = [];
+    let cur: TimedWordToken[] = [];
+    const flush = () => {
+        if (cur.length === 0) return;
+        pages.push({
+            startMs: cur[0].fromMs,
+            endMs: cur[cur.length - 1].toMs,
+            tokens: cur,
+        });
+        cur = [];
+    };
+
+    for (let i = 0; i < normalized.length; i++) {
+        const tok = normalized[i];
+        const prev = cur[cur.length - 1];
+        const curChars = cur.reduce((sum, w) => sum + w.text.length + 1, 0) + tok.text.length;
+        const curSpanMs = prev ? tok.toMs - cur[0].fromMs : 0;
+        const gapMs = prev ? tok.fromMs - prev.toMs : 0;
+
+        if (prev && (gapMs > 450 || cur.length >= 4 || (cur.length >= 3 && curChars > 20) || curChars > 25 || curSpanMs > 1350)) {
+            flush();
+        }
+
+        cur.push(tok);
+        const endsSentence = /[.!?;:]$/.test(tok.text);
+        const endsComma = /,$/.test(tok.text);
+        if (endsSentence || (endsComma && cur.length >= 2) || i === normalized.length - 1) {
+            flush();
+        }
+    }
+
+    // Gabungkan kata ekor tunggal pendek (mis. "ya.", "ini.", "kok.") ke potongan sebelumnya bila jeda rapat
+    const mergedPages: TimedCaptionPage[] = [];
+    for (const page of pages) {
+        const prevPage = mergedPages[mergedPages.length - 1];
+        const singleShortTail =
+            page.tokens.length === 1 &&
+            page.tokens[0].text.replace(/[.,!?;:]/g, '').length <= 4;
+        const prevEndedSentence =
+            prevPage && /[.!?;:]$/.test(prevPage.tokens[prevPage.tokens.length - 1].text);
+        if (
+            singleShortTail &&
+            prevPage &&
+            !prevEndedSentence &&
+            prevPage.tokens.length <= 3 &&
+            page.startMs - prevPage.endMs <= 300
+        ) {
+            prevPage.tokens.push(page.tokens[0]);
+            prevPage.endMs = page.endMs;
+        } else {
+            mergedPages.push(page);
+        }
+    }
+
+    return mergedPages;
+};
+
 const ring = (px: number, color = 'rgba(0, 0, 0, 0.92)'): string =>
     [
         [-px, 0],
@@ -200,9 +299,11 @@ const SubtitleCard: React.FC<{
     version: VariantVersion;
     extraBottom?: number;
     accentColor?: string;
-}> = ({ words, localFrame, durationFrames, theme, karaokeHighlight, style, version, extraBottom = 0, accentColor }) => {
+    accentTextColor?: string;
+}> = ({ words, localFrame, durationFrames, theme, karaokeHighlight, style, version, extraBottom = 0, accentColor, accentTextColor }) => {
     const { fps } = useVideoConfig();
     const accent = accentColor || accentFor(theme);
+    const accentInk = accentTextColor || pickContrastInk(accent);
 
     const enterSpring = spring({ fps, frame: localFrame, config: theme.springs.snappy });
     const enterY = interpolate(enterSpring, [0, 1], [10, 0]);
@@ -222,7 +323,7 @@ const SubtitleCard: React.FC<{
         if (style === 'marker_sweep') {
             const sweep = active ? Math.min(1, word.progress * 1.65) : past ? 1 : 0;
 
-            // v2: Bang-Motion Expanding Pill + Sparkle (.hl.pill)
+            // v2: Expanding Pill (kapsul aksen mengembang dari kiri dengan kontras teks adaptif)
             if (version === 'v2') {
                 return (
                     <span
@@ -254,7 +355,7 @@ const SubtitleCard: React.FC<{
                             style={{
                                 ...baseWordStyle,
                                 position: 'relative',
-                                color: active ? '#111111' : '#FFFFFF',
+                                color: active ? accentInk : '#FFFFFF',
                                 textShadow: active
                                     ? 'none'
                                     : `${ring(3.5)}, 0 4px 16px rgba(0, 0, 0, 0.6)`,
@@ -262,21 +363,6 @@ const SubtitleCard: React.FC<{
                         >
                             {word.text}
                         </span>
-                        {active && (
-                            <span
-                                style={{
-                                    position: 'absolute',
-                                    top: -14,
-                                    right: -18,
-                                    fontSize: 26,
-                                    color: '#FFFFFF',
-                                    textShadow: '0 2px 6px rgba(0,0,0,0.7)',
-                                    transform: `scale(${sweep}) rotate(${(1 - sweep) * -35}deg)`,
-                                }}
-                            >
-                                ✦
-                            </span>
-                        )}
                     </span>
                 );
             }
@@ -350,7 +436,7 @@ const SubtitleCard: React.FC<{
                         style={{
                             ...baseWordStyle,
                             position: 'relative',
-                            color: active ? '#111111' : '#FFFFFF',
+                            color: active ? accentInk : '#FFFFFF',
                             textShadow: active ? 'none' : `${ring(3)}, 0 4px 14px rgba(0, 0, 0, 0.58)`,
                         }}
                     >
@@ -464,7 +550,7 @@ const SubtitleCard: React.FC<{
                             padding: '3px 12px',
                             borderRadius: 999,
                             backgroundColor: active ? accent : 'transparent',
-                            color: active ? '#090A0F' : '#FFFFFF',
+                            color: active ? accentInk : '#FFFFFF',
                             opacity: upcoming ? 0.55 : 1,
                         }}
                     >
@@ -643,6 +729,7 @@ export const HookSubtitle: React.FC<HookSubtitleProps> = ({
     liftFromFrame,
     liftPx = 0,
     accentColor,
+    accentTextColor,
 }) => {
     const frame = useCurrentFrame();
     const { fps } = useVideoConfig();
@@ -660,14 +747,10 @@ export const HookSubtitle: React.FC<HookSubtitleProps> = ({
             })
             : 0;
 
-    // 0. Whisper captions (timestamp per kata, dipotong ringkas 3-4 kata per baris)
+    // 0. Whisper captions (timestamp per kata, dipotong sadar tanda baca kalimat & anti-kedip jeda napas)
     const tikTokPages = React.useMemo(() => {
         if (!captions || captions.length === 0) return null;
-        return createTikTokStyleCaptions({
-            captions,
-            combineTokensWithinMilliseconds: 650,
-            breakOnSilenceAfterMilliseconds: 480,
-        }).pages;
+        return buildSentenceAwarePages(captions);
     }, [captions]);
 
     // 1. Subtitle manual -> chunk
@@ -725,22 +808,39 @@ export const HookSubtitle: React.FC<HookSubtitleProps> = ({
         });
     }, [tikTokPages, text, subtitles, durationInFrames, fps]);
 
-    // Mode Whisper
+    // Mode Whisper (tahan tampilan melintasi jeda napas singkat <= 480ms agar tidak berkedip mati-hidup)
     if (tikTokPages && tikTokPages.length > 0) {
         const currentMs = (frame / fps) * 1000;
-        const activePage = tikTokPages.find(
-            (p) => currentMs >= p.startMs && currentMs < p.startMs + p.durationMs,
-        );
+        let activeIdx = -1;
+        for (let i = 0; i < tikTokPages.length; i++) {
+            const p = tikTokPages[i];
+            const next = tikTokPages[i + 1];
+            const hideAtMs = next ? Math.min(p.endMs + 480, next.startMs) : p.endMs + 480;
+            if (currentMs >= p.startMs - 30 && currentMs < hideAtMs) {
+                activeIdx = i;
+                break;
+            }
+        }
 
-        if (!activePage) return null;
+        if (activeIdx < 0) return null;
+        const activePage = tikTokPages[activeIdx];
+        const nextPage = tikTokPages[activeIdx + 1];
+        const effectiveEndMs = nextPage ? Math.min(activePage.endMs + 480, nextPage.startMs) : activePage.endMs + 480;
 
-        const words: RenderWord[] = activePage.tokens.map((token) => {
-            const state: WordState =
-                currentMs >= token.fromMs && currentMs < token.toMs
-                    ? 'active'
-                    : currentMs >= token.toMs
-                        ? 'past'
-                        : 'upcoming';
+        let latestStartedIdx = -1;
+        for (let i = 0; i < activePage.tokens.length; i++) {
+            if (currentMs >= activePage.tokens[i].fromMs) {
+                latestStartedIdx = i;
+            }
+        }
+
+        const words: RenderWord[] = activePage.tokens.map((token, idx) => {
+            const isCurrentActive = idx === latestStartedIdx && currentMs < activePage.endMs + 180;
+            const state: WordState = isCurrentActive
+                ? 'active'
+                : idx < latestStartedIdx || (idx === latestStartedIdx && !isCurrentActive)
+                    ? 'past'
+                    : 'upcoming';
             const span = Math.max(1, token.toMs - token.fromMs);
             return {
                 text: token.text.trim(),
@@ -757,14 +857,15 @@ export const HookSubtitle: React.FC<HookSubtitleProps> = ({
         return (
             <SubtitleCard
                 words={words}
-                localFrame={((currentMs - activePage.startMs) / 1000) * fps}
-                durationFrames={(activePage.durationMs / 1000) * fps}
+                localFrame={Math.max(0, ((currentMs - activePage.startMs) / 1000) * fps)}
+                durationFrames={Math.max(1, ((effectiveEndMs - activePage.startMs) / 1000) * fps)}
                 theme={theme}
                 karaokeHighlight={karaokeHighlight}
                 style={style}
                 version={version}
                 extraBottom={extraBottom}
                 accentColor={accentColor}
+                accentTextColor={accentTextColor}
             />
         );
     }
@@ -804,6 +905,7 @@ export const HookSubtitle: React.FC<HookSubtitleProps> = ({
             version={version}
             extraBottom={extraBottom}
             accentColor={accentColor}
+            accentTextColor={accentTextColor}
         />
     );
 };

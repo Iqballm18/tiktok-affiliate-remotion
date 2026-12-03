@@ -73,16 +73,16 @@ interface Chunk {
   index: number;
 }
 
-const chunkWords = (words: SubWord[], maxWords: number, maxChars = 22, maxGap = 0.5): Chunk[] => {
-  const chunks: Chunk[] = [];
+const chunkWords = (words: SubWord[], maxWords: number, maxChars = 22, maxGap = 0.48): Chunk[] => {
+  const rawChunks: Chunk[] = [];
   let cur: SubWord[] = [];
   const flush = () => {
     if (!cur.length) return;
-    chunks.push({
+    rawChunks.push({
       words: cur,
       start: cur[0].start,
       end: cur[cur.length - 1].end,
-      index: chunks.length,
+      index: rawChunks.length,
     });
     cur = [];
   };
@@ -93,10 +93,30 @@ const chunkWords = (words: SubWord[], maxWords: number, maxChars = 22, maxGap = 
       flush();
     }
     cur.push(w);
-    if (/[.!?,]$/.test(w.text) || i === words.length - 1) flush();
+    const endsSentence = /[.!?;:]$/.test(w.text);
+    const endsComma = /,$/.test(w.text);
+    if (endsSentence || (endsComma && cur.length >= 2) || i === words.length - 1) flush();
   });
-  return chunks;
+
+  // Gabungkan kata penutup tunggal yang sangat pendek (mis. "ya.", "ini.") ke potongan sebelumnya bila jeda rapat
+  const merged: Chunk[] = [];
+  for (const ch of rawChunks) {
+    const prev = merged[merged.length - 1];
+    const isTinyTail = ch.words.length === 1 && ch.words[0].text.replace(/[.,!?;:]/g, '').length <= 4;
+    const prevEndedSentence = prev && /[.!?;:]$/.test(prev.words[prev.words.length - 1].text);
+    if (isTinyTail && prev && !prevEndedSentence && prev.words.length <= maxWords && ch.start - prev.end <= 0.3) {
+      prev.words.push(ch.words[0]);
+      prev.end = ch.end;
+    } else {
+      merged.push({...ch, index: merged.length});
+    }
+  }
+  return merged;
 };
+
+// Warna aksen teks tanpa latar blok (agar palet minimal #CBD5E1 tetap terbaca kontras di atas teks putih)
+const highContrastTextAccent = (palette: Palette): string =>
+  palette.accent.toUpperCase() === '#CBD5E1' ? '#FFD23F' : palette.accent;
 
 const useSubtitleState = (words: SubWord[], maxWords: number) => {
   const frame = useCurrentFrame();
@@ -216,7 +236,7 @@ export const KaraokeBlockSubtitle: React.FC<SubtitleProps> = ({
                   textTransform: uppercase ? 'uppercase' : 'none',
                   padding: '2px 12px',
                   borderRadius: 10,
-                  color: active ? palette.accentInk : spec ? palette.accent : palette.paper,
+                  color: active ? palette.accentInk : spec ? highContrastTextAccent(palette) : palette.paper,
                   background: active ? palette.accent : 'transparent',
                   textDecoration: spec ? 'underline' : 'none',
                   textDecorationThickness: spec ? '3px' : undefined,
@@ -255,20 +275,23 @@ export const PopScaleSubtitle: React.FC<SubtitleProps> = ({
   const p = wordSpring(s, w, 12, 240);
   const flip = (s.chunk.index + wi) % 2 === 0;
   const clampedP = Math.min(1, Math.max(0, p));
+  const charCount = w.text.length;
+  const dynamicSize = charCount > 13 ? Math.round(fontSize * 0.68) : charCount > 10 ? Math.round(fontSize * 0.82) : fontSize;
+  const accentText = highContrastTextAccent(palette);
   return (
     <Layer bottom={bottom}>
       <div
         key={`${s.chunk.index}-${wi}`}
         style={{
-          fontSize,
+          fontSize: dynamicSize,
           fontWeight: 900,
           lineHeight: 1.05,
           textAlign: 'center',
           maxWidth: '100%',
-          wordBreak: 'break-word',
+          whiteSpace: 'nowrap',
           textTransform: uppercase ? 'uppercase' : 'none',
-          color: flip ? palette.paper : palette.accent,
-          ...outline(fontSize * 0.1, palette.ink),
+          color: flip ? palette.paper : accentText,
+          ...outline(dynamicSize * 0.1, palette.ink),
           filter: 'drop-shadow(0 8px 18px rgba(0, 0, 0, 0.45))',
           opacity: Math.min(1, clampedP * 2.4),
           transform: `scale(${0.74 + 0.26 * p}) rotate(${(1 - clampedP) * (flip ? -4 : 4)}deg)`,
@@ -425,7 +448,7 @@ export const FillSweepSubtitle: React.FC<SubtitleProps> = ({
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  <span style={{...base, color: palette.accent}}>{w.text}</span>
+                  <span style={{...base, color: highContrastTextAccent(palette)}}>{w.text}</span>
                 </span>
               </span>
             );
@@ -485,7 +508,7 @@ export const TypewriterBandSubtitle: React.FC<SubtitleProps> = ({
                   fontWeight: 600,
                   lineHeight: 1.25,
                   textTransform: uppercase ? 'uppercase' : 'none',
-                  color: last ? palette.accent : palette.paper,
+                  color: last ? highContrastTextAccent(palette) : palette.paper,
                   opacity: shown ? t : 0, // kata disimpan agar layout tidak bergeser
                   transform: `translateY(${(1 - (shown ? t : 0)) * 10}px)`,
                 }}
@@ -644,7 +667,7 @@ export const GlassPillSubtitle: React.FC<SubtitleProps> = ({
                   color: active
                     ? palette.accentInk
                     : spec
-                    ? palette.accent
+                    ? highContrastTextAccent(palette)
                     : passed
                     ? 'rgba(255,255,255,0.95)'
                     : 'rgba(255,255,255,0.72)',

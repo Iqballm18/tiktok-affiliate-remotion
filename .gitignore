@@ -45,6 +45,9 @@ products/*
 !products/.gitkeep
 !products/bagus-serap-air.json
 
+products-frame/*
+!products-frame/.gitkeep
+
 # ==========================================
 # Raw Media, Footages & Subtitles inside public/
 # (Hanya simpan audio SFX bawaan & gitkeep di git)
@@ -96,3 +99,8 @@ Thumbs.db
 desktop.ini
 *.tmp
 *.temp
+
+# Local AI binaries (Real-ESRGAN)
+tools/realesrgan/
+
+build

@@ -21,7 +21,17 @@
     activeTranscriptWords: [],
     isRendering: false,
     importedProductCandidate: null,
-    defaultWatermark: ''
+    defaultWatermark: '',
+    studioSubMode: 'storyboard',
+    frameProjects: [],
+    activeFrameProjectId: null,
+    currentFrameProject: null,
+    activeFrameVariantKey: 'v1',
+    frameAssets: {
+      videos: [],
+      images: [],
+      bgms: []
+    }
   };
 
   // Helper DOM selector
@@ -209,6 +219,7 @@
 
     // Galeri & Berkas Media Browser
     btnOpenOutFolder: $('btnOpenOutFolder'),
+    btnOpenOutFrameFolder: $('btnOpenOutFrameFolder'),
     btnOpenPublicFolder: $('btnOpenPublicFolder'),
     btnRefreshPublicBrowser: $('btnRefreshPublicBrowser'),
     btnUploadAllToGDrive: $('btnUploadAllToGDrive'),
@@ -217,14 +228,17 @@
     btnClearPublicSearch: $('btnClearPublicSearch'),
     countPublicPreviews: $('countPublicPreviews'),
     countPublicVideos: $('countPublicVideos'),
+    countPublicFrameVideos: $('countPublicFrameVideos'),
     countPublicMedia: $('countPublicMedia'),
     countPublicSfx: $('countPublicSfx'),
     publicPreviewsView: $('publicPreviewsView'),
     publicVideosView: $('publicVideosView'),
+    publicFrameVideosView: $('publicFrameVideosView'),
     publicMediaView: $('publicMediaView'),
     publicSfxView: $('publicSfxView'),
     publicPreviewsGrid: $('publicPreviewsGrid'),
     publicVideosTableBody: $('publicVideosTableBody'),
+    publicFrameVideosTableBody: $('publicFrameVideosTableBody'),
     publicMediaTableBody: $('publicMediaTableBody'),
     publicSfxTableBody: $('publicSfxTableBody'),
 
@@ -324,9 +338,24 @@
   // Helpers & Formatting
   // -------------------------------------------------------------
   function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text || '';
-    return div.innerHTML;
+    return String(text ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function encodePublicPath(relPath) {
+    return String(relPath || '')
+      .split('/')
+      .map(seg => encodeURIComponent(seg))
+      .join('/');
+  }
+
+  function hasSelectOption(sel, val) {
+    if (!sel || val === undefined || val === null) return false;
+    return Array.from(sel.options).some(o => o.value === String(val));
   }
 
   function formatBytes(bytes) {
@@ -390,6 +419,11 @@
     window.location.hash = targetTab;
 
     if (targetTab === 'public') {
+      if (state.studioSubMode === 'frame' && typeof switchPublicGalleryView === 'function') {
+        switchPublicGalleryView('frame_videos');
+      } else if (state.studioSubMode !== 'frame' && typeof switchPublicGalleryView === 'function') {
+        switchPublicGalleryView('videos');
+      }
       loadPublicBrowser();
     } else if (targetTab === 'merger') {
       if (typeof loadMergerSources === 'function') loadMergerSources();
@@ -397,10 +431,20 @@
       // Selalu muat transkrip yang cocok dengan voiceover variasi yang sedang diedit di Studio
       const curVO = el.selectVoiceOver.value;
       const matchingJson = curVO ? curVO.replace(/\.[^/.]+$/, '.json') : null;
-      const exists = state.assets.transcripts.find(t => t.name === matchingJson);
+      const exists = matchingJson ? state.assets.transcripts.find(t => t.name === matchingJson) : null;
       if (exists) {
         el.selectTranscriptFile.value = matchingJson;
         loadTranscript(matchingJson);
+      } else if (curVO) {
+        state.activeTranscriptFile = '';
+        state.activeTranscriptWords = [];
+        if (el.selectTranscriptFile) el.selectTranscriptFile.value = '';
+        if (el.subtitleAudioPlayer) {
+          el.subtitleAudioPlayer.src = `/public/${encodePublicPath(curVO)}`;
+        }
+        if (el.wordsTableBody) {
+          el.wordsTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 24px; color: var(--text-muted);">Audio <strong>${escapeHtml(curVO)}</strong> belum memiliki file transkrip JSON. Klik <strong>Transkrip VO Aktif</strong> di atas atau <strong>Proses Pintar VO</strong> di tab Studio.</td></tr>`;
+        }
       } else if (!state.activeTranscriptFile && state.assets.transcripts.length > 0) {
         el.selectTranscriptFile.value = state.assets.transcripts[0].name;
         loadTranscript(state.assets.transcripts[0].name);
@@ -418,7 +462,8 @@
   // -------------------------------------------------------------
   // Asset Management (public/ folder)
   // -------------------------------------------------------------
-  async function loadAssets() {
+  async function loadAssets(options = {}) {
+    const { ignoreDomSelection = false } = options;
     try {
       const pid = state.activeProductId ? encodeURIComponent(state.activeProductId) : '';
       const url = pid ? `/api/assets?productId=${pid}` : '/api/assets';
@@ -428,14 +473,14 @@
       state.assets = data;
 
       // Amankan pilihan aktif saat ini di formulir agar tidak hilang/ter-reset saat live update
-      const prevVideo = el.selectProductVideo ? el.selectProductVideo.value : '';
-      const prevVo = el.selectVoiceOver ? el.selectVoiceOver.value : '';
-      const prevTranscript = el.selectTranscriptFile ? el.selectTranscriptFile.value : '';
-      const prevBgm = el.selectBgmTrack ? el.selectBgmTrack.value : '';
-      const prevCover = el.selectCoverImage ? el.selectCoverImage.value : '';
+      const prevVideo = (!ignoreDomSelection && el.selectProductVideo) ? el.selectProductVideo.value : '';
+      const prevVo = (!ignoreDomSelection && el.selectVoiceOver) ? el.selectVoiceOver.value : '';
+      const prevTranscript = (!ignoreDomSelection && el.selectTranscriptFile) ? el.selectTranscriptFile.value : '';
+      const prevBgm = (!ignoreDomSelection && el.selectBgmTrack) ? el.selectBgmTrack.value : '';
+      const prevCover = (!ignoreDomSelection && el.selectCoverImage) ? el.selectCoverImage.value : '';
       const prevClips = Array.from(document.querySelectorAll('.clip-video-select')).map(sel => ({
         sel,
-        val: sel.value,
+        val: ignoreDomSelection ? '' : sel.value,
         idx: parseInt(sel.dataset.clip, 10),
       }));
 
@@ -444,6 +489,10 @@
       if (data.videos.length === 0) {
         el.selectProductVideo.innerHTML = '<option value="">(Belum ada video di folder aset/public)</option>';
       } else {
+        const emptyVidOpt = document.createElement('option');
+        emptyVidOpt.value = '';
+        emptyVidOpt.textContent = '(Pilih video sumber produk)';
+        el.selectProductVideo.appendChild(emptyVidOpt);
         data.videos.forEach(v => {
           const opt = document.createElement('option');
           opt.value = v.name;
@@ -462,7 +511,7 @@
 
       // Update dropdown Video "Before" (Before vs After Split-Screen)
       if (el.selectBeforeSrc) {
-        const curBeforeSrc = el.selectBeforeSrc.value || state.currentProduct?.variants?.[state.activeVariantKey]?.beforeAfter?.beforeSrc || '';
+        const curBeforeSrc = (!ignoreDomSelection ? el.selectBeforeSrc.value : '') || state.currentProduct?.variants?.[state.activeVariantKey]?.beforeAfter?.beforeSrc || '';
         el.selectBeforeSrc.innerHTML = '<option value="">(Gunakan Video Klip Babak Ini)</option>';
         data.videos.forEach(v => {
           const opt = document.createElement('option');
@@ -471,7 +520,7 @@
           opt.textContent = `${v.displayName || v.name}${durText}`;
           el.selectBeforeSrc.appendChild(opt);
         });
-        el.selectBeforeSrc.value = curBeforeSrc;
+        el.selectBeforeSrc.value = hasSelectOption(el.selectBeforeSrc, curBeforeSrc) ? curBeforeSrc : '';
       }
 
       // Update Voiceover selector
@@ -479,6 +528,10 @@
       if (data.voiceOvers.length === 0) {
         el.selectVoiceOver.innerHTML = '<option value="">(Belum ada audio di folder aset/public)</option>';
       } else {
+        const emptyVoOpt = document.createElement('option');
+        emptyVoOpt.value = '';
+        emptyVoOpt.textContent = '(Pilih file audio Voice Over)';
+        el.selectVoiceOver.appendChild(emptyVoOpt);
         data.voiceOvers.forEach(vo => {
           const opt = document.createElement('option');
           opt.value = vo.name;
@@ -541,43 +594,35 @@
       // Restore selections: prioritaskan pilihan aktif di UI, fallback ke saved product config
       const v = state.currentProduct?.variants?.[state.activeVariantKey];
 
-      const targetVideo = (prevVideo && Array.from(el.selectProductVideo.options).some(o => o.value === prevVideo))
+      const targetVideo = (prevVideo && hasSelectOption(el.selectProductVideo, prevVideo))
         ? prevVideo
         : (state.currentProduct?.videoSource || '');
-      if (targetVideo && Array.from(el.selectProductVideo.options).some(o => o.value === targetVideo)) {
-        el.selectProductVideo.value = targetVideo;
-      }
+      el.selectProductVideo.value = (targetVideo && hasSelectOption(el.selectProductVideo, targetVideo)) ? targetVideo : '';
 
-      const targetVo = (prevVo && Array.from(el.selectVoiceOver.options).some(o => o.value === prevVo))
+      const targetVo = (prevVo && hasSelectOption(el.selectVoiceOver, prevVo))
         ? prevVo
         : (v?.voiceOver || '');
-      if (targetVo && Array.from(el.selectVoiceOver.options).some(o => o.value === targetVo)) {
-        el.selectVoiceOver.value = targetVo;
-      }
+      el.selectVoiceOver.value = (targetVo && hasSelectOption(el.selectVoiceOver, targetVo)) ? targetVo : '';
 
-      const targetTranscript = (prevTranscript && Array.from(el.selectTranscriptFile.options).some(o => o.value === prevTranscript))
+      const targetTranscript = (prevTranscript && hasSelectOption(el.selectTranscriptFile, prevTranscript))
         ? prevTranscript
         : '';
-      if (targetTranscript && Array.from(el.selectTranscriptFile.options).some(o => o.value === targetTranscript)) {
+      if (targetTranscript) {
         el.selectTranscriptFile.value = targetTranscript;
       }
 
       if (el.selectBgmTrack) {
-        const targetBgm = (prevBgm && Array.from(el.selectBgmTrack.options).some(o => o.value === prevBgm))
+        const targetBgm = (prevBgm && hasSelectOption(el.selectBgmTrack, prevBgm))
           ? prevBgm
           : (v?.bgmTrack || '');
-        if (targetBgm && Array.from(el.selectBgmTrack.options).some(o => o.value === targetBgm)) {
-          el.selectBgmTrack.value = targetBgm;
-        }
+        el.selectBgmTrack.value = (targetBgm && hasSelectOption(el.selectBgmTrack, targetBgm)) ? targetBgm : '';
       }
 
       if (el.selectCoverImage) {
-        const targetCover = (prevCover && Array.from(el.selectCoverImage.options).some(o => o.value === prevCover))
+        const targetCover = (prevCover && hasSelectOption(el.selectCoverImage, prevCover))
           ? prevCover
           : (v?.coverImage || '');
-        if (targetCover && Array.from(el.selectCoverImage.options).some(o => o.value === targetCover)) {
-          el.selectCoverImage.value = targetCover;
-        }
+        el.selectCoverImage.value = (targetCover && hasSelectOption(el.selectCoverImage, targetCover)) ? targetCover : '';
       }
     } catch (err) {
       console.error(err);
@@ -602,9 +647,10 @@
         return;
       }
 
-      products.forEach(p => {
+      products.forEach((p, idx) => {
         const opt = document.createElement('option');
         opt.value = p.id;
+        opt.dataset.orderNum = String(idx + 1).padStart(2, '0');
         opt.textContent = `${p.name} (${p.id})`;
         el.selectProduct.appendChild(opt);
       });
@@ -631,7 +677,7 @@
         if (savedPid && products.some(p => p.id === savedPid)) {
           targetId = savedPid;
         } else {
-          targetId = products[0].id;
+          targetId = products[products.length - 1].id;
         }
       }
       if (urlVar && (urlVar === 'v1' || urlVar === 'v2')) {
@@ -645,13 +691,55 @@
     }
   }
 
+  let productLoadSeq = 0;
+
+  function setSaveStatus(stateKind = 'saved', text = 'Tersimpan otomatis') {
+    const pill = $('saveStatusPill');
+    if (!pill) return;
+    pill.dataset.state = stateKind;
+    pill.textContent = text;
+  }
+
+  async function flushPendingAutoSave() {
+    if (!autoSaveTimeout) return;
+    clearTimeout(autoSaveTimeout);
+    autoSaveTimeout = null;
+    if (state.activeProductId && state.currentProduct) {
+      syncFormToVariant();
+      setSaveStatus('saving', 'Menyimpan...');
+      try {
+        const res = await fetch(`/api/products/${encodeURIComponent(state.activeProductId)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(state.currentProduct),
+        });
+        if (res.ok) setSaveStatus('saved', 'Tersimpan otomatis');
+        else setSaveStatus('error', 'Gagal simpan');
+      } catch (err) {
+        console.warn('Flush auto-save error:', err.message);
+        setSaveStatus('error', 'Gagal simpan');
+      }
+    }
+  }
+
   async function selectProduct(id) {
     if (!id) return;
-    clearTimeout(autoSaveTimeout);
+    if (state.activeProductId && state.activeProductId !== id) {
+      await flushPendingAutoSave();
+    } else {
+      clearTimeout(autoSaveTimeout);
+      autoSaveTimeout = null;
+    }
+    if (typeof live === 'object' && live.timer) {
+      clearTimeout(live.timer);
+      live.timer = null;
+    }
+    const mySeq = ++productLoadSeq;
     try {
-      const res = await fetch(`/api/products/${id}`);
+      const res = await fetch(`/api/products/${encodeURIComponent(id)}`);
       if (!res.ok) throw new Error(`Produk '${id}' tidak ditemukan`);
       const prod = await res.json();
+      if (mySeq !== productLoadSeq) return;
       state.activeProductId = id;
       state.currentProduct = prod;
       try { localStorage.setItem('studio_active_product', id); } catch (_) { }
@@ -659,11 +747,14 @@
       el.selectProduct.value = id;
 
       // Refresh asset options terlebih dahulu agar dropdown video/VO berisi aset produk aktif sebelum renderProductToForm
-      await loadAssets();
+      await loadAssets({ ignoreDomSelection: true });
+      if (mySeq !== productLoadSeq) return;
       if (typeof loadPublicBrowser === 'function') {
         await loadPublicBrowser();
       }
+      if (mySeq !== productLoadSeq) return;
       renderProductToForm(prod);
+      setSaveStatus('saved', 'Tersimpan otomatis');
       appendLog(`[PRODUK] Berhasil memuat data: ${prod.name}`);
     } catch (err) {
       showToast({ type: 'error', title: 'Error', message: err.message });
@@ -681,9 +772,15 @@
 
     // Selalu sinkronkan nama output sesuai produk aktif (atau customOutputName jika disimpan khusus untuk produk ini)
     el.inputCustomOutputName.value = prod.customOutputName || prod.name || '';
+    if ($('inputProductAffiliateUrl')) $('inputProductAffiliateUrl').value = prod.affiliateUrl || '';
+    if ($('inputProductSecondaryUrl')) $('inputProductSecondaryUrl').value = prod.secondaryAffiliateUrl || '';
+    if ($('inputProductCategory')) $('inputProductCategory').value = prod.productCategory || '';
+    if ($('inputProductPrice')) $('inputProductPrice').value = prod.productPrice || '';
 
-    if (prod.videoSource && el.selectProductVideo.querySelector(`option[value="${prod.videoSource}"]`)) {
+    if (prod.videoSource && hasSelectOption(el.selectProductVideo, prod.videoSource)) {
       el.selectProductVideo.value = prod.videoSource;
+    } else {
+      el.selectProductVideo.value = '';
     }
 
     renderVariant(state.activeVariantKey);
@@ -709,7 +806,7 @@
       const defaultTitle = variantKey === 'v1' ? 'Problem-Solution (Utama)' : 'Value & Promo (A/B Test)';
       const conceptTitle = v.title ? v.title : defaultTitle;
       const vName = variantKey === 'v1' ? 'Versi 1' : 'Versi 2';
-      badgeEl.innerHTML = `<span class="v-status-dot"></span><span>${vName} · ${conceptTitle}</span>`;
+      badgeEl.innerHTML = `<span class="v-status-dot"></span><span>${vName} · ${escapeHtml(conceptTitle)}</span>`;
     }
 
     const panelEl = $('panelEditor');
@@ -719,7 +816,7 @@
 
     if (el.btnSyncClipsBetweenVariants) {
       const otherKey = variantKey === 'v1' ? 'v2' : 'v1';
-      el.btnSyncClipsBetweenVariants.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-repeat"></use></svg> Salin Klip ${variantKey.toUpperCase()} ➔ ${otherKey.toUpperCase()}`;
+      el.btnSyncClipsBetweenVariants.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-repeat"></use></svg> Salin Klip ${variantKey.toUpperCase()} ke ${otherKey.toUpperCase()}`;
     }
 
     const multiHookSet = ['sticky_note', 'receipt', 'chat_thread', 'type_stack', 'label_tape', 'quiet_serif'];
@@ -738,8 +835,9 @@
     if (el.selectPresetVariant) el.selectPresetVariant.value = v.presetVariant || 'v1';
     if (el.selectCaptionStyle) el.selectCaptionStyle.value = v.captionStyle || v.subtitleStyle || 'outline_pop';
     if (el.selectCaptionVariant) el.selectCaptionVariant.value = v.captionVariant || 'v1';
-    if (el.selectHookTransition) el.selectHookTransition.value = v.hookTransition || 'zoom_flash';
-    if (el.selectClipTransition) el.selectClipTransition.value = v.clipTransition || 'auto';
+    const normTrans = val => (val === 'glitch_stamp' ? 'glitch' : val);
+    if (el.selectHookTransition) el.selectHookTransition.value = normTrans(v.hookTransition) || 'zoom_flash';
+    if (el.selectClipTransition) el.selectClipTransition.value = normTrans(v.clipTransition) || 'auto';
     if (el.selectTransitionVariant) el.selectTransitionVariant.value = v.transitionVariant || 'v1';
     if (el.designReasonBox && el.designReasonText) {
       if (v.designReason) {
@@ -765,27 +863,30 @@
     };
     let targetVO = isForeignAsset(v.voiceOver) ? '' : v.voiceOver;
     const validVoiceOvers = (state.assets?.voiceOvers || []).filter(vo => !isForeignAsset(vo.name));
-    if (!targetVO || !el.selectVoiceOver.querySelector(`option[value="${targetVO}"]`)) {
+    if (!targetVO || !hasSelectOption(el.selectVoiceOver, targetVO)) {
+      const otherKey = variantKey === 'v1' ? 'v2' : 'v1';
       const match = validVoiceOvers.find(vo => vo.name.toLowerCase().includes(variantKey));
       if (match) {
         targetVO = match.name;
         v.voiceOver = targetVO;
-      } else if (validVoiceOvers.length > 0) {
-        targetVO = validVoiceOvers[0].name;
-        v.voiceOver = targetVO;
+      } else {
+        const neutralMatch = validVoiceOvers.find(vo => !vo.name.toLowerCase().includes(otherKey));
+        if (neutralMatch) {
+          targetVO = neutralMatch.name;
+          v.voiceOver = targetVO;
+        }
       }
     }
-    if (targetVO && el.selectVoiceOver.querySelector(`option[value="${targetVO}"]`)) {
-      el.selectVoiceOver.value = targetVO;
-    }
+    el.selectVoiceOver.value = (targetVO && hasSelectOption(el.selectVoiceOver, targetVO)) ? targetVO : '';
     updateVoiceOverStatusPill(el.selectVoiceOver.value);
 
     if (el.selectBgmTrack) {
       el.selectBgmTrack.value = v.bgmTrack || '';
     }
     el.inputVoiceOverDelay.value = v.voiceOverDelaySec || 0;
-    el.inputWatermark.value = v.watermarkText || state.defaultWatermark || '';
+    el.inputWatermark.value = v.watermarkText !== undefined ? v.watermarkText : (state.defaultWatermark || '');
     if (el.selectWatermarkPosition) el.selectWatermarkPosition.value = v.watermarkPosition || 'floating';
+    if (el.inputReferenceScript) el.inputReferenceScript.value = v.voiceOverScript || '';
 
     // Headlines
     el.inputBadgeText.value = v.badgeText || '';
@@ -932,6 +1033,7 @@
       if (autoDuckChk) autoDuckChk.checked = (c.autoDucking !== false);
       const fitSel = document.querySelector(`.clip-fit-select[data-clip="${i}"]`);
       if (fitSel) fitSel.value = c.fitMode || 'cover';
+      syncClipAdvancedBadge(i);
     }
 
     // Update timeline strip widths
@@ -944,6 +1046,23 @@
 
     updateThemeVisualPreview();
     document.dispatchEvent(new CustomEvent('clipsUpdated'));
+  }
+
+  function syncClipAdvancedBadge(clipIdx) {
+    const toggleBtn = document.querySelector(`.btn-clip-adv-toggle[data-clip="${clipIdx}"]`);
+    if (!toggleBtn) return;
+    const vidSel = document.querySelector(`.clip-video-select[data-clip="${clipIdx}"]`);
+    const fitSel = document.querySelector(`.clip-fit-select[data-clip="${clipIdx}"]`);
+    const uStart = document.querySelector(`.clip-unmute-start[data-clip="${clipIdx}"]`);
+    const uEnd = document.querySelector(`.clip-unmute-end[data-clip="${clipIdx}"]`);
+    const duckChk = document.querySelector(`.clip-auto-duck[data-clip="${clipIdx}"]`);
+    const mainVid = state.currentProduct?.videoSource || '';
+    const hasCustomSrc = Boolean(vidSel && vidSel.value && vidSel.value !== mainVid);
+    const hasBlur = Boolean(fitSel && fitSel.value === 'blur_backdrop');
+    const hasUnmuteSeg = Boolean((uStart && uStart.value.trim() !== '') || (uEnd && uEnd.value.trim() !== ''));
+    const hasNoDuck = Boolean(duckChk && !duckChk.checked);
+    const hasCustom = hasCustomSrc || hasBlur || hasUnmuteSeg || hasNoDuck;
+    toggleBtn.classList.toggle('has-custom', hasCustom);
   }
 
   // Cermin dari src/presets.ts (dengan dukungan multi-versi v1, v2, v3).
@@ -961,7 +1080,7 @@
       versions: {
         v1: { themeStyle: 'editorial', cardStyle: 'label_tape', hookVariant: 'v1', badgeStyle: 'alert', captionStyle: 'outline_pop', captionVariant: 'v1', hookTransition: 'zoom_flash', clipTransition: 'shutter', transitionVariant: 'v1' },
         v2: { themeStyle: 'editorial', cardStyle: 'label_tape', hookVariant: 'v2', badgeStyle: 'alert', captionStyle: 'marker_sweep', captionVariant: 'v3', hookTransition: 'split_wipe', clipTransition: 'tilt_whip', transitionVariant: 'v2' },
-        v3: { themeStyle: 'editorial', cardStyle: 'type_stack', hookVariant: 'v3', badgeStyle: 'sticker', captionStyle: 'reveal', captionVariant: 'v2', hookTransition: 'glitch_stamp', clipTransition: 'whip_pan', transitionVariant: 'v3' }
+        v3: { themeStyle: 'editorial', cardStyle: 'type_stack', hookVariant: 'v3', badgeStyle: 'sticker', captionStyle: 'reveal', captionVariant: 'v2', hookTransition: 'glitch', clipTransition: 'whip_pan', transitionVariant: 'v3' }
       }
     },
     flash_sale: {
@@ -1001,7 +1120,7 @@
       versions: {
         v1: { themeStyle: 'editorial', cardStyle: 'type_stack', hookVariant: 'v2', badgeStyle: 'alert', captionStyle: 'reveal', captionVariant: 'v2', hookTransition: 'zoom_flash', clipTransition: 'whip_pan', transitionVariant: 'v1' },
         v2: { themeStyle: 'editorial', cardStyle: 'type_stack', hookVariant: 'v3', badgeStyle: 'marker', captionStyle: 'marker_sweep', captionVariant: 'v3', hookTransition: 'split_wipe', clipTransition: 'shutter', transitionVariant: 'v2' },
-        v3: { themeStyle: 'minimal', cardStyle: 'chat_thread', hookVariant: 'v3', badgeStyle: 'alert', captionStyle: 'plate', captionVariant: 'v1', hookTransition: 'glitch_stamp', clipTransition: 'tilt_whip', transitionVariant: 'v3' }
+        v3: { themeStyle: 'minimal', cardStyle: 'chat_thread', hookVariant: 'v3', badgeStyle: 'alert', captionStyle: 'plate', captionVariant: 'v1', hookTransition: 'glitch', clipTransition: 'tilt_whip', transitionVariant: 'v3' }
       }
     },
     luxury: {
@@ -1054,7 +1173,7 @@
       versions: {
         v1: { palette: 'tech_blue', hookStyle: 'mask_wipe', subtitleStyle: 'sticker_label', themeStyle: 'tech_blue', cardStyle: 'mask_wipe', hookVariant: 'v1', badgeStyle: 'alert', captionStyle: 'sticker_label', captionVariant: 'v1', hookTransition: 'zoom_flash', clipTransition: 'shutter', transitionVariant: 'v1' },
         v2: { palette: 'tech_blue', hookStyle: 'stack_slam', subtitleStyle: 'pop_scale', themeStyle: 'tech_blue', cardStyle: 'stack_slam', hookVariant: 'v2', badgeStyle: 'alert', captionStyle: 'pop_scale', captionVariant: 'v2', hookTransition: 'split_wipe', clipTransition: 'tilt_whip', transitionVariant: 'v2' },
-        v3: { palette: 'tech_blue', hookStyle: 'mask_wipe', subtitleStyle: 'karaoke_block', themeStyle: 'tech_blue', cardStyle: 'mask_wipe', hookVariant: 'v3', badgeStyle: 'glass', captionStyle: 'karaoke_block', captionVariant: 'v3', hookTransition: 'glitch_stamp', clipTransition: 'whip_pan', transitionVariant: 'v3' }
+        v3: { palette: 'tech_blue', hookStyle: 'mask_wipe', subtitleStyle: 'karaoke_block', themeStyle: 'tech_blue', cardStyle: 'mask_wipe', hookVariant: 'v3', badgeStyle: 'glass', captionStyle: 'karaoke_block', captionVariant: 'v3', hookTransition: 'glitch', clipTransition: 'whip_pan', transitionVariant: 'v3' }
       }
     },
     fashion_lifestyle: {
@@ -1254,6 +1373,15 @@
     r.captionBox?.querySelectorAll('button').forEach(b => {
       b.classList.toggle('active', b.dataset.style === current);
     });
+    const activeCapLabelEl = $('liveActiveCaptionLabel');
+    if (activeCapLabelEl) {
+      const foundCap = CAPTION_STYLES.find(s => s.id === current);
+      const ver = el.selectCaptionVariant?.value || 'v1';
+      const isFlat = FLAT_SUBTITLE_IDS.includes(current);
+      activeCapLabelEl.textContent = foundCap
+        ? (isFlat ? foundCap.label : `${foundCap.label} (${ver})`)
+        : current;
+    }
 
     if (r.meta && plan && plan.frame !== undefined) {
       const variant = (state.activeVariantKey || 'v1').toUpperCase();
@@ -1428,9 +1556,9 @@
     { style: 'glass_pill', ver: 'v1', title: 'Glass Pill · Flat', sub: 'Kapsul kaca buram + pil kata aktif (kuliner/hampers)' },
     { style: 'outline_pop', ver: 'v1', title: 'Outline Pop · v1', sub: 'Kontur hitam tegas & lompatan klasik FYP' },
     { style: 'outline_pop', ver: 'v2', title: 'Kinetic Bounce 3D · v2', sub: 'Kata aktif melompat miring + bayangan blok' },
-    { style: 'outline_pop', ver: 'v3', title: 'Dot Indicator · v3', sub: 'Bar indikator menyala di atas kata aktif' },
+    { style: 'outline_pop', ver: 'v3', title: 'Dot Indicator · v3', sub: 'Bar indikator menyala di bawah kata aktif' },
     { style: 'marker_sweep', ver: 'v1', title: 'Stabilo Sweep · v1', sub: 'Sapuan stabilo miring dari kiri ke kanan' },
-    { style: 'marker_sweep', ver: 'v2', title: 'Pill + Sparkle ✦ · v2', sub: 'Kapsul bulat mengembang + kilau bintang' },
+    { style: 'marker_sweep', ver: 'v2', title: 'Expanding Pill · v2', sub: 'Kapsul aksen bulat mengembang dari kiri' },
     { style: 'marker_sweep', ver: 'v3', title: 'Underline Draw · v3', sub: 'Garis bawah tebal tergambar mengikuti suara' },
     { style: 'reveal', ver: 'v1', title: 'Word Appear · v1', sub: 'Kata muncul satu per satu mengikuti ucapan' },
     { style: 'reveal', ver: 'v2', title: 'Dim-to-Full Focus · v2', sub: 'Kalimat tampil 32% lalu menyala 100% saat aktif' },
@@ -1441,16 +1569,19 @@
   ];
 
   const CC_TRANSITIONS_CATALOG = [
-    { id: 'zoom_flash', title: 'Zoom Flash', sub: 'Dorongan lensa cepat + kilatan cahaya' },
-    { id: 'whip_pan', title: 'Whip Pan', sub: 'Bantingan kamera horizontal cepat' },
-    { id: 'tilt_whip', title: 'Tilt Whip (Bang-Motion)', sub: 'Bantingan kamera diagonal miring berenergi' },
-    { id: 'split_wipe', title: 'Split Wipe (Bang-Motion)', sub: 'Layar membelah dua dengan garis cahaya' },
-    { id: 'iris_pop', title: 'Iris Pop (Bang-Motion)', sub: 'Fokus lingkaran membesar dari tengah' },
-    { id: 'light_leak', title: 'Light Leak', sub: 'Sapuan cahaya hangat organik' },
-    { id: 'glitch', title: 'Glitch Stamp', sub: 'Geseran RGB split & hentakan digital' },
-    { id: 'push_up', title: 'Push Up', sub: 'Dorongan vertikal ala swipe feed FYP' },
-    { id: 'shutter', title: 'Shutter Cut', sub: 'Bilah rana kamera mekanis menutup-buka' },
-    { id: 'blur_zoom', title: 'Blur Zoom', sub: ' Transisi fokus lembut sinematik' }
+    { id: 'auto', title: 'Otomatis Preset', sub: 'Menyesuaikan karakter tema dan variasi babak', clipOnly: true },
+    { id: 'zoom_flash', title: 'Zoom Flash', sub: 'Dorongan lensa halus dengan eksposur optik' },
+    { id: 'whip_pan', title: 'Whip Pan', sub: 'Geseran kamera horizontal cepat tanpa celah' },
+    { id: 'tilt_whip', title: 'Tilt Whip', sub: 'Ayunan sudut kamera miring dinamis' },
+    { id: 'split_wipe', title: 'Split Wipe', sub: 'Belahan layar bersih dengan garis aksen tipis' },
+    { id: 'iris_pop', title: 'Iris Pop', sub: 'Bukaan fokus melingkar pada area produk' },
+    { id: 'light_leak', title: 'Light Leak', sub: 'Sapuan cahaya tepi hangat organik' },
+    { id: 'glitch', title: 'Digital Glitch', sub: 'Pergeseran sinyal tipis selaras warna aksen' },
+    { id: 'push_up', title: 'Push Up', sub: 'Geseran vertikal ala gulir feed vertikal' },
+    { id: 'flash_cut', title: 'Flash Cut', sub: 'Kilat fotografi singkat saat berpindah klip' },
+    { id: 'shutter', title: 'Shutter Cut', sub: 'Bilah rana kamera matte menutup dan membuka' },
+    { id: 'blur_zoom', title: 'Blur Zoom', sub: 'Perpindahan fokus optik lembut tanpa garis komik' },
+    { id: 'none', title: 'Hard Cut', sub: 'Potongan langsung bersih tanpa overlay transisi' }
   ];
 
   function getActiveHookCopy() {
@@ -1635,27 +1766,42 @@
     }
   }
 
+  function getActiveSubtitlePreviewWords() {
+    if (Array.isArray(live.words) && live.words.length >= 3) {
+      const idx = Math.min(Math.max(0, live.subtitleIndex || 0), Math.max(0, live.words.length - 3));
+      const slice = live.words.slice(idx, idx + 3).map(w => String(w?.text || '').trim()).filter(Boolean);
+      if (slice.length === 3) return slice;
+    }
+    const hookHighlight = getActiveHookCopy().highlight || '';
+    const tokens = hookHighlight.split(/\s+/).map(t => t.trim()).filter(Boolean);
+    if (tokens.length >= 3) return tokens.slice(0, 3);
+    if (tokens.length === 2) return [tokens[0], tokens[1], 'nyaman'];
+    return ['Langsung', 'terasa', 'hasilnya'];
+  }
+
   function buildCaptionStageHtml(style, ver) {
+    const [w1, w2, w3] = getActiveSubtitlePreviewWords().map(w => escapeHtml(w));
+    const wordsHtml = `<span class="cc-sub-word">${w1}</span><span class="cc-sub-word">${w2}</span><span class="cc-sub-word">${w3}</span>`;
     if (style === 'karaoke_block') {
-      return `<div class="cc-sub-row cc-sub-karaoke-block"><span class="cc-sub-word">Kulit</span><span class="cc-sub-word">langsung</span><span class="cc-sub-word">lembap!</span></div>`;
+      return `<div class="cc-sub-row cc-sub-karaoke-block">${wordsHtml}</div>`;
     }
     if (style === 'pop_scale') {
-      return `<div class="cc-sub-row cc-sub-pop-scale"><span class="cc-sub-word" style="font-size:11px;color:var(--cc-accent);font-weight:900;">LEMBAP!</span></div>`;
+      return `<div class="cc-sub-row cc-sub-pop-scale"><span class="cc-sub-word" style="font-size:11px;color:var(--cc-accent);font-weight:900;">${w3.toUpperCase()}</span></div>`;
     }
     if (style === 'highlighter_bar') {
-      return `<div class="cc-sub-highlighter-bar"><div class="cc-sub-row"><span class="cc-sub-word">Kulit</span><span class="cc-sub-word">langsung</span><span class="cc-sub-word">lembap!</span></div></div>`;
+      return `<div class="cc-sub-highlighter-bar"><div class="cc-sub-row">${wordsHtml}</div></div>`;
     }
     if (style === 'fill_sweep') {
-      return `<div class="cc-sub-row cc-sub-fill-sweep"><span class="cc-sub-word">Kulit</span><span class="cc-sub-word">langsung</span><span class="cc-sub-word">lembap!</span></div>`;
+      return `<div class="cc-sub-row cc-sub-fill-sweep">${wordsHtml}</div>`;
     }
     if (style === 'typewriter_band') {
-      return `<div class="cc-sub-typewriter-band"><div class="cc-sub-row"><span class="cc-sub-word">Kulit</span><span class="cc-sub-word">langsung</span><span class="cc-sub-word">lembap!</span></div></div>`;
+      return `<div class="cc-sub-typewriter-band"><div class="cc-sub-row">${wordsHtml}</div></div>`;
     }
     if (style === 'sticker_label') {
-      return `<div class="cc-sub-sticker-label"><div class="cc-sub-row"><span class="cc-sub-word">Kulit</span><span class="cc-sub-word">langsung</span><span class="cc-sub-word">lembap!</span></div></div>`;
+      return `<div class="cc-sub-sticker-label"><div class="cc-sub-row">${wordsHtml}</div></div>`;
     }
     if (style === 'glass_pill') {
-      return `<div style="background:rgba(16,14,12,0.72);border:1px solid rgba(255,255,255,0.25);border-radius:999px;padding:3px 8px;"><div class="cc-sub-row cc-sub-karaoke-block"><span class="cc-sub-word">Kulit</span><span class="cc-sub-word">langsung</span><span class="cc-sub-word">lembap!</span></div></div>`;
+      return `<div style="background:rgba(16,14,12,0.72);border:1px solid rgba(255,255,255,0.25);border-radius:999px;padding:3px 8px;"><div class="cc-sub-row cc-sub-karaoke-block">${wordsHtml}</div></div>`;
     }
     const clsMap = {
       'outline_pop-v1': 'cc-sub-outline-v1',
@@ -1672,11 +1818,16 @@
       'plate-v3': 'cc-sub-plate-v3'
     };
     const cls = clsMap[`${style}-${ver}`] || 'cc-sub-outline-v1';
-    return `<div class="cc-sub-row ${cls}"><span class="cc-sub-word">Kulit</span><span class="cc-sub-word">langsung</span><span class="cc-sub-word">lembap!</span></div>`;
+    return `<div class="cc-sub-row ${cls}">${wordsHtml}</div>`;
   }
 
   function buildTransitionStageHtml(transId, ver) {
-    return `<div class="cc-trans-viewport cc-trans-${transId}"><div class="cc-trans-scene-a">BABAK 1</div><div class="cc-trans-scene-b">BABAK 2 · ${ver.toUpperCase()}</div></div>`;
+    const labelB = transId === 'auto'
+      ? `AUTO · ${ver.toUpperCase()}`
+      : transId === 'none'
+        ? 'BABAK 2'
+        : `BABAK 2 · ${ver.toUpperCase()}`;
+    return `<div class="cc-trans-viewport cc-trans-${transId} cc-trans-ver-${ver}"><div class="cc-trans-scene-a">BABAK 1</div><div class="cc-trans-scene-b">${labelB}</div><span class="cc-trans-seam" aria-hidden="true"></span></div>`;
   }
 
   function renderCapcutPicker() {
@@ -1855,12 +2006,14 @@
       }).join('');
     } else if (ccState.tab === 'transitions') {
       const currentTrans = ccState.transTarget === 'hook' ? activeHookTrans : activeClipTrans;
-      grid.innerHTML = CC_TRANSITIONS_CATALOG.map(item => {
+      const transItems = CC_TRANSITIONS_CATALOG.filter(item => !item.clipOnly || ccState.transTarget === 'clip');
+      grid.innerHTML = transItems.map(item => {
         const isSelected = currentTrans === item.id;
+        const badgeLabel = item.id === 'auto' ? 'AUTO' : item.id === 'none' ? 'CUT' : activeTransVer.toUpperCase();
         return `
           <button type="button" class="cc-card ${isSelected ? 'active' : ''}" data-action="pick-transition" data-trans="${item.id}">
             <div class="cc-stage">
-              <span class="cc-stage-badge">${activeTransVer.toUpperCase()}</span>
+              <span class="cc-stage-badge">${badgeLabel}</span>
               ${buildTransitionStageHtml(item.id, activeTransVer)}
             </div>
             <div class="cc-card-meta">
@@ -2089,6 +2242,16 @@
         scheduleLivePreview(0);
       });
     }
+
+    $('btnJumpToCaptionGallery')?.addEventListener('click', () => {
+      const designWfBtn = document.querySelector('#workflowTabs .wf-tab[data-pane="design"]');
+      if (designWfBtn) designWfBtn.click();
+      ccState.tab = 'captions';
+      ccState.collapsed = false;
+      try { localStorage.setItem('studio.ccPickerCollapsed', '0'); } catch (_) { }
+      renderCapcutPicker();
+      $('capcutDesignPicker')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
 
     // Setelah voice over diganti, daftar kata subtitle ikut berganti.
     el.selectVoiceOver?.addEventListener('change', () => { live.subtitleIndex = 0; });
@@ -2504,7 +2667,11 @@
       delete state.currentProduct.customOutputName;
     } else if (currentCustomVal !== newName) {
       state.currentProduct.customOutputName = currentCustomVal;
-    } else {
+    }
+    if ($('inputProductAffiliateUrl')) state.currentProduct.affiliateUrl = $('inputProductAffiliateUrl').value.trim();
+    if ($('inputProductSecondaryUrl')) state.currentProduct.secondaryAffiliateUrl = $('inputProductSecondaryUrl').value.trim();
+    if ($('inputProductCategory')) state.currentProduct.productCategory = $('inputProductCategory').value.trim();
+    if ($('inputProductPrice')) state.currentProduct.productPrice = $('inputProductPrice').value.trim(); else {
       delete state.currentProduct.customOutputName;
     }
 
@@ -2540,14 +2707,14 @@
     else delete v.productHeadlineMaxSec;
 
     if (el.chkBeforeAfter?.checked) {
-      const startParsed = parseFloat(el.inputBeforeStartSec?.value || '0');
+      const startParsed = parseTimeInput(el.inputBeforeStartSec?.value || '0');
       v.beforeAfter = {
         enabled: true,
         targetClipIndex: parseInt(el.selectBeforeAfterClip?.value || '1', 10),
         mode: el.selectBeforeAfterMode?.value || 'slider_lr',
         beforeStartSec: isNaN(startParsed) ? 0 : startParsed,
-        beforeLabel: (el.inputBeforeLabel?.value || 'BEFORE').trim(),
-        afterLabel: (el.inputAfterLabel?.value || 'AFTER').trim(),
+        beforeLabel: el.inputBeforeLabel ? el.inputBeforeLabel.value.trim() : 'BEFORE',
+        afterLabel: el.inputAfterLabel ? el.inputAfterLabel.value.trim() : 'AFTER',
       };
       if (el.selectBeforeSrc?.value) {
         v.beforeAfter.beforeSrc = el.selectBeforeSrc.value;
@@ -2590,8 +2757,10 @@
     v.specLine1 = el.inputSpecLine1.value.trim();
     v.specHighlight = el.inputSpecHighlight.value.trim();
     v.ctaText = el.inputCtaText.value.trim();
-    if (el.inputReferenceScript && el.inputReferenceScript.value.trim()) {
-      v.voiceOverScript = el.inputReferenceScript.value.trim();
+    if (el.inputReferenceScript) {
+      const refScript = el.inputReferenceScript.value.trim();
+      if (refScript) v.voiceOverScript = refScript;
+      else delete v.voiceOverScript;
     }
 
     // Read clips table
@@ -2660,11 +2829,17 @@
   }
 
   // Listeners for Before/After, Social Proof, Sub-Segment Unmute, and Temp Cleanup
+  const syncLiveAndAutoSave = () => {
+    if (typeof live === 'object') live.armed = true;
+    syncFormToVariant();
+    updateThemeVisualPreview();
+    triggerAutoSave();
+  };
   el.chkBeforeAfter?.addEventListener('change', () => {
     if (el.beforeAfterControls) {
       el.beforeAfterControls.style.display = el.chkBeforeAfter.checked ? 'flex' : 'none';
     }
-    triggerAutoSave();
+    syncLiveAndAutoSave();
   });
   [
     el.selectBeforeAfterClip,
@@ -2677,17 +2852,24 @@
     el.selectProductHeadlineDur
   ].forEach(ctrl => {
     if (!ctrl) return;
-    ctrl.addEventListener('input', () => triggerAutoSave());
-    ctrl.addEventListener('change', () => triggerAutoSave());
+    ctrl.addEventListener('input', syncLiveAndAutoSave);
+    ctrl.addEventListener('change', syncLiveAndAutoSave);
   });
   el.socialProofChips?.addEventListener('click', e => {
     const chip = e.target.closest('.bank-chip[data-sp]');
     if (!chip || !el.inputSocialProofText) return;
     el.inputSocialProofText.value = chip.dataset.sp || '';
+    syncLiveAndAutoSave();
+  });
+  el.inputReferenceScript?.addEventListener('input', () => {
+    syncFormToVariant();
     triggerAutoSave();
   });
   document.addEventListener('change', e => {
-    if (e.target.matches('.clip-unmute-start, .clip-unmute-end, .clip-auto-duck, .clip-fit-select')) {
+    if (e.target.matches('.clip-fit-select')) {
+      syncLiveAndAutoSave();
+    } else if (e.target.matches('.clip-unmute-start, .clip-unmute-end, .clip-auto-duck')) {
+      syncFormToVariant();
       triggerAutoSave();
     }
   });
@@ -2698,10 +2880,11 @@
       const res = await fetch('/api/cleanup-temp', { method: 'POST' });
       const data = await res.json();
       if (res.ok && data.success) {
+        const removed = data.deletedCount ?? data.removedCount ?? 0;
         showToast({
           type: 'success',
           title: 'Cache Temp Dibersihkan',
-          message: `Menghapus ${data.removedCount || 0} folder temp (~${data.freedMB || 0} MB).`,
+          message: `Menghapus ${removed} folder/berkas temp (~${data.freedMB || 0} MB).`,
           duration: 3500
         });
       } else {
@@ -2718,14 +2901,23 @@
   let autoSaveTimeout = null;
   function triggerAutoSave() {
     clearTimeout(autoSaveTimeout);
-    autoSaveTimeout = setTimeout(() => {
+    setSaveStatus('saving', 'Menyimpan...');
+    autoSaveTimeout = setTimeout(async () => {
+      autoSaveTimeout = null;
       syncFormToVariant();
       if (state.activeProductId && state.currentProduct) {
-        fetch(`/api/products/${state.activeProductId}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(state.currentProduct)
-        }).catch(err => console.warn('Auto-save error:', err.message));
+        try {
+          const res = await fetch(`/api/products/${encodeURIComponent(state.activeProductId)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(state.currentProduct)
+          });
+          if (res.ok) setSaveStatus('saved', 'Tersimpan otomatis');
+          else setSaveStatus('error', 'Gagal simpan');
+        } catch (err) {
+          console.warn('Auto-save error:', err.message);
+          setSaveStatus('error', 'Gagal simpan');
+        }
       }
     }, 400);
   }
@@ -2740,9 +2932,10 @@
     renderVariant(btn.dataset.variant);
   });
 
-  // Cross-Variant Clip Timing Sync (v1 ➔ v2 atau sebaliknya)
+  // Cross-Variant Clip Timing Sync (v1 ke v2 atau sebaliknya)
   el.btnSyncClipsBetweenVariants?.addEventListener('click', async () => {
     if (!state.currentProduct) return;
+    syncFormToVariant();
     const currentKey = state.activeVariantKey || 'v1';
     const targetKey = currentKey === 'v1' ? 'v2' : 'v1';
 
@@ -2757,7 +2950,7 @@
     const ok = await showConfirmDialog({
       title: `Salin Waktu Klip ke ${targetKey.toUpperCase()}`,
       message: `Apakah Anda yakin ingin menyalin semua timestamp potongan video (Babak 1 s/d 4) dari <strong>${currentKey.toUpperCase()}</strong> ke <strong>${targetKey.toUpperCase()}</strong>?`,
-      subtext: `Timestamp klip di ${targetKey.toUpperCase()} akan ditimpa sama persis dengan ${currentKey.toUpperCase()}.`,
+      subtext: `Timestamp klip di ${targetKey.toUpperCase()} akan disamakan dengan ${currentKey.toUpperCase()} tanpa menghapus pengaturan framing dan audio per-babak.`,
       confirmText: `Ya, Salin ke ${targetKey.toUpperCase()}`,
       cancelText: 'Batal',
       isDanger: false
@@ -2765,16 +2958,23 @@
 
     if (!ok) return;
 
-    // Deep copy clips array
-    targetV.clips = (currentV.clips || []).map(c => ({
-      startSec: c.startSec,
-      endSec: c.endSec
-    }));
+    const existingTargetClips = Array.isArray(targetV.clips) ? targetV.clips : [];
+    targetV.clips = (currentV.clips || []).map((c, idx) => {
+      const prevTarget = existingTargetClips[idx] || {};
+      const merged = {
+        ...c,
+        ...prevTarget,
+        src: prevTarget.src || c.src || state.currentProduct.videoSource || '',
+        startSec: c.startSec,
+        endSec: c.endSec,
+      };
+      return merged;
+    });
 
     triggerAutoSave();
     showToast({
       type: 'success',
-      title: 'Timestamp Klip Disinkronkan!',
+      title: 'Timestamp Klip Disinkronkan',
       message: `Semua 4 babak berhasil disalin dari ${currentKey.toUpperCase()} ke ${targetKey.toUpperCase()}.`,
       duration: 3500
     });
@@ -2795,16 +2995,24 @@
       return;
     }
 
+    const hookUnmuted = Boolean(v.unmuteHook);
+    const hookSpanSec = (hookUnmuted && v.clips?.[0])
+      ? Math.max(0, (v.clips[0].endSec || 0) - (v.clips[0].startSec || 0))
+      : 0;
+    const effectiveVoDelay = (v.voiceOverDelaySec && v.voiceOverDelaySec > 0)
+      ? v.voiceOverDelaySec
+      : hookSpanSec;
+
     let voEndSec = 0;
     const jsonBase = curVO.replace(/\.[^/.]+$/, '');
     try {
-      const res = await fetch(`/public/${jsonBase}.json`);
+      const res = await fetch(`/api/transcript?file=${encodeURIComponent(jsonBase + '.json')}`);
       if (res.ok) {
         const words = await res.json();
         if (Array.isArray(words) && words.length > 0) {
           const last = words[words.length - 1];
           if (last && last.endMs) {
-            voEndSec = (last.endMs / 1000) + (v.voiceOverDelaySec || 0);
+            voEndSec = (last.endMs / 1000) + effectiveVoDelay;
           }
         }
       }
@@ -2813,7 +3021,7 @@
     if (!voEndSec) {
       const voAsset = state.assets?.voiceOvers?.find(a => a.name === curVO);
       if (voAsset && voAsset.durationSec) {
-        voEndSec = voAsset.durationSec;
+        voEndSec = voAsset.durationSec + effectiveVoDelay;
       }
     }
 
@@ -2939,8 +3147,8 @@
     triggerAutoSave();
   });
 
-  // Smart Linking Studio ⇄ Subtitle Editor
-  function jumpToSubtitleForCurrentVoiceOver() {
+  // Smart Linking Studio ke Subtitle Editor
+  async function jumpToSubtitleForCurrentVoiceOver() {
     const voName = el.selectVoiceOver ? el.selectVoiceOver.value : '';
     if (!voName) {
       showToast({
@@ -2954,21 +3162,33 @@
 
     const jsonBase = voName.replace(/\.[^/.]+$/, '');
     const jsonName = `${jsonBase}.json`;
+    const exists = (state.assets?.transcripts || []).some(t => t.name === jsonName);
 
     switchTab('subtitles');
 
-    if (el.selectTranscriptFile) {
+    if (exists && el.selectTranscriptFile) {
       el.selectTranscriptFile.value = jsonName;
       if (el.selectTranscriptFile._syncCustomSelect) el.selectTranscriptFile._syncCustomSelect();
-      loadSubtitleFile(jsonName);
+      await loadTranscript(jsonName);
+      showToast({
+        type: 'info',
+        title: 'Beralih ke editor subtitle',
+        message: `Membuka transkrip untuk audio ${voName}`,
+        duration: 3500
+      });
+    } else {
+      const ok = await showConfirmDialog({
+        title: 'Transkrip Belum Tersedia',
+        message: `Audio <strong>${escapeHtml(voName)}</strong> belum memiliki file subtitle JSON.`,
+        subtext: 'Jalankan transkripsi otomatis Whisper AI sekarang untuk membuat subtitle?',
+        confirmText: 'Transkrip Sekarang',
+        cancelText: 'Nanti Saja',
+        isDanger: false,
+      });
+      if (ok) {
+        triggerTranscribe(voName);
+      }
     }
-
-    showToast({
-      type: 'info',
-      title: 'Beralih ke editor subtitle',
-      message: `Membuka transkrip untuk audio ${voName}`,
-      duration: 3500
-    });
   }
 
   if (el.btnJumpToSubtitle) {
@@ -2991,19 +3211,26 @@
       return;
     }
 
-    const startSec = v.clips[clipIdx].startSec || 0;
-    const targetSec = clipIdx === 0 ? 1 : Math.max(0.1, startSec + 0.2);
+    let timelineStart = 0;
+    for (let i = 0; i < clipIdx; i++) {
+      const pc = v.clips[i];
+      if (pc) timelineStart += Math.max(0, (pc.endSec || 0) - (pc.startSec || 0));
+    }
+    const curClip = v.clips[clipIdx];
+    const clipDur = Math.max(0.4, (curClip.endSec || 0) - (curClip.startSec || 0));
+    const offsetInBabak = clipIdx === 0 ? Math.min(1.0, clipDur * 0.4) : Math.min(1.4, clipDur * 0.45);
+    const targetSec = Math.max(0.1, timelineStart + offsetInBabak);
     const frame = Math.max(1, Math.round(targetSec * 60));
     const variantKey = state.activeVariantKey || 'v1';
 
     const originalHtml = btn.innerHTML;
     btn.disabled = true;
-    btn.innerHTML = `<span style="animation: spin 0.8s linear infinite; display: inline-block;">⏳</span> Merender...`;
+    btn.innerHTML = `<span style="animation: spin 0.8s linear infinite; display: inline-block;">...</span> Merender...`;
 
     showToast({
       type: 'info',
       title: `Pratinjau babak ${clipIdx + 1}`,
-      message: `Merender frame detik ${targetSec.toFixed(1)} (${variantKey.toUpperCase()})...`,
+      message: `Merender frame komposisi detik ${targetSec.toFixed(1)} (${variantKey.toUpperCase()})...`,
       duration: 3500
     });
 
@@ -3020,6 +3247,13 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal merender frame babak');
+
+      // Switch player mode to Video Render pane so #playerStillImage is visible
+      const modeSeg = $('playerModeSeg');
+      if (modeSeg) {
+        const rBtn = modeSeg.querySelector('button[data-mode="render"]');
+        if (rBtn && !rBtn.classList.contains('active')) rBtn.click();
+      }
 
       // Show in player phone bezel directly
       if (el.playerStillImage) {
@@ -3087,11 +3321,13 @@
     }
   });
 
-  // TikTok Safe Area Toggle
+  // TikTok Safe Area Toggle (berlaku untuk Live Frame & Video Render)
   if (el.btnToggleSafeArea) {
     el.btnToggleSafeArea.addEventListener('click', () => {
       if (!el.phoneBezel) return;
       const isShowing = el.phoneBezel.classList.toggle('show-safe-area');
+      const liveStage = $('livePreviewStage');
+      if (liveStage) liveStage.classList.toggle('show-safe-area', isShowing);
       el.btnToggleSafeArea.classList.toggle('active', isShowing);
       if (isShowing) {
         el.btnToggleSafeArea.innerHTML = `${svgIcon('eye')} Safe area <strong>aktif</strong>`;
@@ -3149,6 +3385,10 @@
   const autoSyncInputs = [
     el.inputProductName,
     el.inputCustomOutputName,
+    $('inputProductAffiliateUrl'),
+    $('inputProductSecondaryUrl'),
+    $('inputProductCategory'),
+    $('inputProductPrice'),
     el.inputVoiceOverDelay,
     el.inputWatermark,
     el.inputBadgeText,
@@ -3414,7 +3654,9 @@
     const title = (el.inputCoverTitle?.value.trim() || v.coverTitle || el.inputHookHighlight?.value.trim() || v.hookHighlight || state.currentProduct?.name || 'Solusi Praktis Terbaik').trim();
     const subtitle = (el.inputCoverSubtitle?.value.trim() || v.coverSubtitle || el.inputHookLine1?.value.trim() || v.hookLine1 || '').trim();
     const cta = (el.inputCtaText?.value.trim() || v.ctaText || 'Cek Keranjang Sekarang').trim();
-    const watermark = (el.inputWatermark?.value.trim() || state.currentProduct?.watermarkText || '@spillbyna | @inanikmatul01').trim();
+    const watermark = el.inputWatermark
+      ? el.inputWatermark.value.trim()
+      : (state.currentProduct?.watermarkText ?? '@spillbyna | @inanikmatul01').trim();
 
     const coverImgVal = el.selectCoverImage ? el.selectCoverImage.value : (v.coverImage || '');
     const clipIdx = Math.max(0, Math.min(3, parseInt(el.selectCoverClipIndex?.value ?? v.coverClipIndex ?? '0', 10) || 0));
@@ -3469,7 +3711,7 @@
     let bgH = 0;
 
     if (bgKind === 'image') {
-      const imgUrl = `/public/${encodeURI(coverImgVal)}`;
+      const imgUrl = `/public/${encodePublicPath(coverImgVal)}`;
       if (coverPreviewState.imageCache.has(imgUrl)) {
         const cached = coverPreviewState.imageCache.get(imgUrl);
         if (cached.complete && cached.naturalWidth > 0) {
@@ -3494,7 +3736,7 @@
     } else if (bgKind === 'video' && mainVideo) {
       const vid = $('coverSourceVideo');
       if (vid) {
-        const vidUrl = `/public/${encodeURI(mainVideo)}`;
+        const vidUrl = `/public/${encodePublicPath(mainVideo)}`;
         if (coverPreviewState.videoLoadedSrc !== vidUrl) {
           coverPreviewState.videoLoadedSrc = vidUrl;
           coverPreviewState.videoTargetSec = frameSec;
@@ -4229,6 +4471,21 @@
       syncFormToVariant();
       if (!state.currentProduct) return;
       renderCoverLiveCanvas();
+      const coverVid = $('coverSourceVideo');
+      if (coverVid && coverPreviewState.seeking) {
+        await new Promise(resolve => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            coverVid.removeEventListener('seeked', finish);
+            resolve();
+          };
+          coverVid.addEventListener('seeked', finish, { once: true });
+          setTimeout(finish, 1500);
+        });
+        renderCoverLiveCanvas();
+      }
       const canvas = $('coverLiveCanvas');
       const prevGrid = coverPreviewState.showGrid;
       if (prevGrid) {
@@ -4580,10 +4837,17 @@
       cancelText: 'Batal'
     });
     if (!name) return;
-    clearTimeout(autoSaveTimeout);
-    const safeId = name.toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-');
+    await flushPendingAutoSave();
+    let baseId = name.toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+    if (!baseId) baseId = `produk-${Date.now().toString(36)}`;
+    let safeId = baseId;
+    let suffix = 2;
+    while ((state.products || []).some(p => p.id === safeId)) {
+      safeId = `${baseId}-${suffix++}`;
+    }
+
     state.activeProductId = safeId;
-    await loadAssets();
+    await loadAssets({ ignoreDomSelection: true });
     const isOwnOrRoot = (assetName) => {
       if (!assetName) return false;
       const m = String(assetName).match(/^products\/([^/]+)\//);
@@ -4592,29 +4856,34 @@
     const ownVideos = (state.assets.videos || []).filter(v => isOwnOrRoot(v.name));
     const ownVOs = (state.assets.voiceOvers || []).filter(vo => isOwnOrRoot(vo.name));
     const defaultVid = ownVideos[0]?.name || '';
-    const vo1 = ownVOs.find(vo => vo.name.includes('v1'))?.name || ownVOs[0]?.name || '';
-    const vo2 = ownVOs.find(vo => vo.name.includes('v2'))?.name || ownVOs[1]?.name || vo1;
+    const vo1 = ownVOs.find(vo => vo.name.toLowerCase().includes('v1'))?.name || ownVOs[0]?.name || '';
+    const vo2 = ownVOs.find(vo => vo.name.toLowerCase().includes('v2'))?.name || ownVOs.find(vo => !vo.name.toLowerCase().includes('v1'))?.name || '';
 
+    const cleanName = name.trim();
     const newProd = {
       id: safeId,
-      name,
+      name: cleanName,
       videoSource: defaultVid,
       variants: {
         v1: {
           title: 'Problem-Solution (Pastel)',
           themeStyle: 'pastel',
-          cardStyle: 'creator_aesthetic',
+          palette: 'pastel',
+          cardStyle: 'sticky_note',
+          hookVariant: 'v1',
+          captionStyle: 'outline_pop',
+          captionVariant: 'v1',
           badgeStyle: 'sticker',
           voiceOver: vo1,
           voiceOverDelaySec: 0,
           watermarkText: el.inputWatermark.value || state.defaultWatermark || '',
-          badgeText: name.toUpperCase(),
+          badgeText: cleanName,
           hookLine1: 'Masalah yang sering dialami?',
-          hookHighlight: 'Ini Solusi Terbaiknya!',
-          demoLine1: 'Tekstur Nyaman & Formula Lembut',
-          demoHighlight: 'Terbukti Efektif Sejak Hari Pertama',
-          specLine1: 'Kandungan Lengkap & Teruji Klinis',
-          specHighlight: 'Terdaftar Resmi & Aman Digunakan',
+          hookHighlight: 'Ini solusi praktisnya',
+          demoLine1: 'Tekstur nyaman & formula lembut',
+          demoHighlight: 'Nyaman dipakai sejak hari pertama',
+          specLine1: 'Kandungan lengkap & teruji',
+          specHighlight: 'Terdaftar resmi & aman digunakan',
           ctaText: 'Cek Promo di Keranjang Kuning',
           clips: [
             { src: defaultVid, startSec: 0, endSec: 5 },
@@ -4626,18 +4895,22 @@
         v2: {
           title: 'Value & Quality (Minimal)',
           themeStyle: 'minimal',
-          cardStyle: 'editorial_minimal',
+          palette: 'minimal',
+          cardStyle: 'type_stack',
+          hookVariant: 'v1',
+          captionStyle: 'marker_sweep',
+          captionVariant: 'v1',
           badgeStyle: 'alert',
           voiceOver: vo2,
           voiceOverDelaySec: 0,
           watermarkText: el.inputWatermark.value || state.defaultWatermark || '',
-          badgeText: name.toUpperCase(),
-          hookLine1: 'Kenapa produk ini wajib punya?',
-          hookHighlight: 'Kualitas Premium Terpercaya!',
-          demoLine1: 'Kemasan Rapi & Mudah Dipakai',
-          demoHighlight: 'Cocok Untuk Penggunaan Harian',
-          specLine1: 'Formula Pilihan Terbaik',
-          specHighlight: 'Hemat Pemakaian Jangka Panjang',
+          badgeText: cleanName,
+          hookLine1: 'Kenapa produk ini layak dicoba?',
+          hookHighlight: 'Kualitas rapi untuk harian',
+          demoLine1: 'Kemasan praktis & mudah dipakai',
+          demoHighlight: 'Cocok untuk pemakaian rutin',
+          specLine1: 'Material & formula pilihan',
+          specHighlight: 'Hemat pemakaian jangka panjang',
           ctaText: 'Checkout di Keranjang Kuning',
           clips: [
             { src: defaultVid, startSec: 0, endSec: 5 },
@@ -4649,33 +4922,54 @@
       }
     };
     state.currentProduct = newProd;
+    try { localStorage.setItem('studio_active_product', safeId); } catch (_) { }
+    try {
+      const saveRes = await fetch(`/api/products/${encodeURIComponent(safeId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newProd),
+      });
+      if (!saveRes.ok) {
+        const errData = await saveRes.json().catch(() => ({}));
+        throw new Error(errData.error || 'Gagal menyimpan produk baru');
+      }
+      await loadProductsList({ preserveActive: true });
+    } catch (err) {
+      showToast({ type: 'error', title: 'Gagal Menyimpan Produk Baru', message: err.message });
+    }
     renderProductToForm(newProd);
-    appendLog(`[PRODUK] Membuat template produk baru: ${name}`);
+    appendLog(`[PRODUK] Membuat produk baru: ${cleanName} (${safeId})`, true);
   });
 
   // Save Product Button
   el.btnSaveProduct.addEventListener('click', async () => {
+    clearTimeout(autoSaveTimeout);
+    autoSaveTimeout = null;
     syncFormToVariant();
     if (!state.currentProduct) return;
     const id = state.activeProductId || 'product';
+    setSaveStatus('saving', 'Menyimpan...');
     try {
       el.btnSaveProduct.disabled = true;
       el.btnSaveProduct.innerHTML = `${svgIcon('save')} Menyimpan...`;
-      const res = await fetch(`/api/products/${id}`, {
+      const res = await fetch(`/api/products/${encodeURIComponent(id)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(state.currentProduct)
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan');
+      setSaveStatus('saved', 'Tersimpan otomatis');
       appendLog(`[SUKSES] Produk '${state.currentProduct.name}' berhasil disimpan ke products/${id}.json`, true);
-      await loadProductsList();
+      await loadProductsList({ preserveActive: true });
       el.selectProduct.value = id;
+      showToast({ type: 'success', title: 'Produk Tersimpan', message: `${state.currentProduct.name} disimpan ke products/${id}.json` });
     } catch (err) {
+      setSaveStatus('error', 'Gagal simpan');
       showToast({ type: 'error', title: 'Gagal Menyimpan', message: err.message });
     } finally {
       el.btnSaveProduct.disabled = false;
-      el.btnSaveProduct.innerHTML = `${svgIcon('save')} Simpan Produk`;
+      el.btnSaveProduct.innerHTML = `${svgIcon('save')} Simpan`;
     }
   });
 
@@ -4684,7 +4978,7 @@
     try {
       const origHtml = el.btnCopyGeminiPrompt.innerHTML;
       el.btnCopyGeminiPrompt.disabled = true;
-      el.btnCopyGeminiPrompt.innerHTML = `<span style="display:inline-block; animation:spin 0.8s linear infinite;">⏳</span> Menyiapkan Prompt...`;
+      el.btnCopyGeminiPrompt.innerHTML = `<span style="display:inline-block; animation:spin 0.8s linear infinite;">...</span> Menyiapkan Prompt...`;
 
       // Ambil durasi video mentah yang sedang dipilih
       const currentVideo = el.selectProductVideo?.value;
@@ -4743,11 +5037,21 @@
         throw new Error('Format JSON tidak valid: ' + e.message);
       }
 
-      // If user provided Gemini JSON without videoSource or voiceOver, inject current ones
-      if (!parsed.videoSource && state.currentProduct?.videoSource) {
-        parsed.videoSource = state.currentProduct.videoSource;
-      } else if (!parsed.videoSource && state.assets.videos.length > 0) {
-        parsed.videoSource = state.assets.videos[0].name;
+      const candPid = (parsed.id || parsed.name || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      const isSameProduct = Boolean(candPid && candPid === state.activeProductId);
+
+      // Jangan membocorkan videoSource milik produk lama jika JSON ini untuk produk baru/berbeda
+      if (!parsed.videoSource) {
+        if (isSameProduct && state.currentProduct?.videoSource) {
+          parsed.videoSource = state.currentProduct.videoSource;
+        } else {
+          const rootVid = (state.assets.videos || []).find(vd => !/^products\/[^/]+\//.test(vd.name));
+          if (rootVid) parsed.videoSource = rootVid.name;
+        }
       }
 
       const res = await fetch('/api/products-import', {
@@ -4761,7 +5065,8 @@
       if (data.valid) {
         state.importedProductCandidate = parsed;
         el.importFeedback.className = 'feedback-banner success';
-        el.importFeedback.innerHTML = `<strong>JSON valid.</strong> Produk: <code>${parsed.name}</code> (${Object.keys(parsed.variants || {}).join(', ')}). Klik "Terapkan ke Studio" untuk memuat teks dan klip.`;
+        const varKeys = Object.keys(parsed.variants || {}).map(escapeHtml).join(', ');
+        el.importFeedback.innerHTML = `<strong>JSON valid.</strong> Produk: <code>${escapeHtml(parsed.name)}</code> (${varKeys}). Klik "Terapkan ke Studio" untuk memuat teks dan klip.`;
         el.btnApplyImportedJson.disabled = false;
       } else {
         el.importFeedback.className = 'feedback-banner error';
@@ -4778,9 +5083,9 @@
 
   el.btnApplyImportedJson.addEventListener('click', async () => {
     if (!state.importedProductCandidate) return;
-    clearTimeout(autoSaveTimeout);
+    await flushPendingAutoSave();
     const candidate = state.importedProductCandidate;
-    const safePid = (candidate.id || candidate.name || 'imported').toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-');
+    const safePid = (candidate.id || candidate.name || 'imported').toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '') || 'imported';
     const isSameProduct = safePid === state.activeProductId;
 
     const isForeignForTarget = (assetName) => {
@@ -4789,16 +5094,16 @@
       return Boolean(m && m[1] !== safePid);
     };
 
+    const currentVideo = isSameProduct ? (el.selectProductVideo.value || state.currentProduct?.videoSource) : '';
+    const currentVO = isSameProduct ? el.selectVoiceOver.value : '';
+
     // Jika mengimpor produk baru/berbeda, muat daftar aset milik produk tersebut terlebih dahulu
     state.activeProductId = safePid;
     candidate.id = safePid;
-    await loadAssets();
+    await loadAssets({ ignoreDomSelection: true });
 
     const validVideos = (state.assets.videos || []).filter(vd => !isForeignForTarget(vd.name));
     const validVOs = (state.assets.voiceOvers || []).filter(vo => !isForeignForTarget(vo.name));
-
-    const currentVideo = isSameProduct ? (el.selectProductVideo.value || state.currentProduct?.videoSource) : '';
-    const currentVO = isSameProduct ? el.selectVoiceOver.value : '';
 
     if (isForeignForTarget(candidate.videoSource)) {
       candidate.videoSource = '';
@@ -4816,8 +5121,10 @@
         if (isForeignForTarget(v.voiceOver)) v.voiceOver = '';
         // Smart matching: varian v1 mencari audio v1, varian v2 mencari audio v2
         if (!v.voiceOver) {
+          const otherVk = vk === 'v1' ? 'v2' : 'v1';
           const match = validVOs.find(vo => vo.name.toLowerCase().includes(vk));
-          v.voiceOver = match ? match.name : (!isForeignForTarget(currentVO) ? currentVO : (validVOs[0]?.name || ''));
+          const neutralVo = validVOs.find(vo => !vo.name.toLowerCase().includes(otherVk));
+          v.voiceOver = match ? match.name : (!isForeignForTarget(currentVO) && currentVO ? currentVO : (neutralVo?.name || ''));
         }
         if (Array.isArray(v.clips)) {
           v.clips.forEach((c) => {
@@ -4862,13 +5169,13 @@
     el.modalImportGemini.style.display = 'none';
 
     // Otomatis simpan ke products/<id>.json agar langsung muncul permanen di daftar dropdown
-    fetch(`/api/products/${safePid}`, {
+    fetch(`/api/products/${encodeURIComponent(safePid)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(candidate)
     }).then(res => res.json()).then(async () => {
       appendLog(`[IMPORT] JSON disimpan permanen ke products/${safePid}.json`, true);
-      await loadProductsList();
+      await loadProductsList({ preserveActive: true });
       el.selectProduct.value = safePid;
       try { localStorage.setItem('studio_active_product', safePid); } catch (_) { }
     }).catch(err => {
@@ -5018,8 +5325,14 @@
       function onCancel() { cleanup(false); }
       function onBackdrop(e) { if (e.target === modal) cleanup(false); }
       function onKey(e) {
-        if (e.key === 'Escape') cleanup(false);
-        if (e.key === 'Enter') cleanup(true);
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          cleanup(false);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (document.activeElement === cancelBtn) cleanup(false);
+          else cleanup(true);
+        }
       }
 
       okBtn.addEventListener('click', onOk);
@@ -5082,8 +5395,14 @@
         if (e.target === modal) cleanup(null);
       }
       function onKey(e) {
-        if (e.key === 'Escape') cleanup(null);
-        if (e.key === 'Enter') cleanup(inputEl.value.trim());
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          cleanup(null);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (document.activeElement === cancelBtn) cleanup(null);
+          else cleanup(inputEl.value.trim());
+        }
       }
 
       okBtn?.addEventListener('click', onOk);
@@ -5145,15 +5464,64 @@
       }
       if (el.btnPreviewStill) {
         el.btnPreviewStill.disabled = false;
-        el.btnPreviewStill.innerHTML = `
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-            <circle cx="8.5" cy="8.5" r="1.5"></circle>
-            <polyline points="21 15 16 10 5 21"></polyline>
-          </svg>
-          Lihat Frame
-        `;
+        el.btnPreviewStill.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-frame"></use></svg> Frame HD`;
       }
+    }
+  }
+
+  function populateStillPreviewOptions() {
+    if (!el.selectPreviewSecond) return;
+    if (state.studioSubMode === 'frame' && state.currentFrameProject) {
+      if (typeof syncFormToFrameVariant === 'function') syncFormToFrameVariant();
+      const fv = state.currentFrameProject.variants?.[state.activeFrameVariantKey] || {};
+      const span = Math.max(1, (Number(fv.endSec) || 12) - (Number(fv.startSec) || 0));
+      el.selectPreviewSecond.innerHTML = '';
+      const checkpoints = [
+        { label: 'Awal Hook Masuk', sec: Math.min(0.8, span * 0.2) },
+        { label: 'Hook Tampil Penuh', sec: Math.min(2.0, span * 0.4) },
+        { label: 'Pertengahan Video', sec: span * 0.55 },
+        { label: 'Menjelang Akhir', sec: Math.max(0.5, span - 0.8) },
+      ];
+      checkpoints.forEach(cp => {
+        const f = Math.max(1, Math.round(cp.sec * 60));
+        const opt = document.createElement('option');
+        opt.value = String(f);
+        opt.textContent = `Detik ${cp.sec.toFixed(1)}s (${cp.label})`;
+        el.selectPreviewSecond.appendChild(opt);
+      });
+      if (el.selectPreviewSecond.options[1]) {
+        el.selectPreviewSecond.value = el.selectPreviewSecond.options[1].value;
+      }
+      return;
+    }
+    syncFormToVariant();
+    const v = state.currentProduct?.variants?.[state.activeVariantKey];
+    const clips = Array.isArray(v?.clips) && v.clips.length >= 4
+      ? v.clips
+      : [
+          { startSec: 0, endSec: 5 },
+          { startSec: 5, endSec: 12 },
+          { startSec: 12, endSec: 19 },
+          { startSec: 19, endSec: 24 },
+        ];
+    const babakNames = ['Babak 1: Hook Awal', 'Babak 2: Demo Produk', 'Babak 3: Spesifikasi', 'Babak 4: CTA Akhir'];
+    const prevIdx = Math.max(0, el.selectPreviewSecond.selectedIndex);
+    el.selectPreviewSecond.innerHTML = '';
+    let timelineStart = 0;
+    for (let i = 0; i < 4; i++) {
+      const c = clips[i] || { startSec: 0, endSec: 5 };
+      const dur = Math.max(0.4, (c.endSec || 0) - (c.startSec || 0));
+      const offset = i === 0 ? Math.min(1.0, dur * 0.4) : Math.min(1.4, dur * 0.45);
+      const sec = Math.max(0.1, timelineStart + offset);
+      const frame = Math.max(1, Math.round(sec * 60));
+      const opt = document.createElement('option');
+      opt.value = String(frame);
+      opt.textContent = `Detik ${sec.toFixed(1)}s (${babakNames[i]})`;
+      el.selectPreviewSecond.appendChild(opt);
+      timelineStart += dur;
+    }
+    if (el.selectPreviewSecond.options[prevIdx]) {
+      el.selectPreviewSecond.value = el.selectPreviewSecond.options[prevIdx].value;
     }
   }
 
@@ -5185,6 +5553,7 @@
   }
 
   el.btnPreviewStill.addEventListener('click', () => {
+    populateStillPreviewOptions();
     el.modalStillPreview.style.display = 'flex';
     requestStillFrame();
   });
@@ -5197,10 +5566,14 @@
 
   let currentActiveCover = null;
 
+  function encodeOutPath(relPath) {
+    return String(relPath || '').split('/').map(encodeURIComponent).join('/');
+  }
+
   function openCoverPreviewModal({ coverFile, videoName }) {
     if (!coverFile) return;
     currentActiveCover = { coverFile, videoName };
-    const coverUrl = `/out/${encodeURIComponent(coverFile)}`;
+    const coverUrl = `/out/${encodeOutPath(coverFile)}`;
     if (el.coverImagePreview) el.coverImagePreview.src = coverUrl;
     if (el.coverImageTitle) el.coverImageTitle.textContent = coverFile;
     if (el.coverImageMeta) {
@@ -5299,11 +5672,18 @@
   el.btnRefreshStill.addEventListener('click', requestStillFrame);
 
   async function requestStillFrame() {
-    syncFormToVariant();
+    const isFrameMode = state.studioSubMode === 'frame' && Boolean(state.currentFrameProject);
+    if (isFrameMode) {
+      if (typeof syncFormToFrameVariant === 'function') syncFormToFrameVariant();
+    } else {
+      syncFormToVariant();
+    }
 
     const frame = parseInt(el.selectPreviewSecond.value, 10) || 60;
     const sec = Math.round(frame / 60);
-    const variantKey = state.activeVariantKey || 'v1';
+    const variantKey = isFrameMode ? (state.activeFrameVariantKey || 'v1') : (state.activeVariantKey || 'v1');
+    const activePid = isFrameMode ? state.activeFrameProjectId : state.activeProductId;
+    const activePdata = isFrameMode ? state.currentFrameProject : state.currentProduct;
 
     // Start timer & UI loading
     clearInterval(stillTimerInterval);
@@ -5331,8 +5711,8 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          productId: state.activeProductId,
-          productData: state.currentProduct,
+          productId: activePid,
+          productData: activePdata,
           variantKey: variantKey,
           frame
         })
@@ -5359,6 +5739,7 @@
         el.stillImagePreview.style.display = 'block';
         if (el.btnDownloadStill) {
           el.btnDownloadStill.href = data.previewUrl;
+          el.btnDownloadStill.download = `${state.activeProductId || 'produk'}-${variantKey}-frame-${frame}.png`;
           el.btnDownloadStill.style.display = 'inline-flex';
         }
         if (el.stillMetaInfo) {
@@ -5532,7 +5913,8 @@
       const isCurrent = (vName === activeUploadVideoName);
       const qIdx = gdriveUploadQueue.indexOf(vName);
       const isQueued = (qIdx !== -1);
-      const isUploaded = gdriveUploadedMap.has(vName);
+      const baseVName = vName.split('/').pop() || vName;
+      const isUploaded = gdriveUploadedMap.has(vName) || gdriveUploadedMap.has(baseVName);
 
       if (isCurrent) {
         btn.disabled = true;
@@ -5589,6 +5971,26 @@
         el.btnUploadToGDrive.disabled = false;
         el.btnUploadToGDrive.innerHTML = `${svgIcon('upload')} Upload ke Drive`;
         el.btnUploadToGDrive.style.color = '#34d399';
+      }
+    }
+
+    // 2b. Update tombol "Ke Drive" pada Kartu Hasil Instan di mode Video Bingkai
+    const frameDriveBtn = $('btnFrameResultDrive');
+    if (frameDriveBtn) {
+      const fVid = frameDriveBtn.dataset.video || '';
+      if (fVid && fVid === activeUploadVideoName) {
+        frameDriveBtn.disabled = true;
+        frameDriveBtn.innerHTML = `<span>⏳</span> <span>${currentUploadPercent}%</span>`;
+      } else if (fVid && gdriveUploadQueue.includes(fVid)) {
+        const qIdx = gdriveUploadQueue.indexOf(fVid);
+        frameDriveBtn.disabled = true;
+        frameDriveBtn.innerHTML = `${svgIcon('clock')} <span>#${qIdx + 1}</span>`;
+      } else if (fVid && gdriveUploadedMap.has(fVid)) {
+        frameDriveBtn.disabled = false;
+        frameDriveBtn.innerHTML = `${svgIcon('check')} <span>Terkirim</span>`;
+      } else {
+        frameDriveBtn.disabled = false;
+        frameDriveBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-cloud"></use></svg> <span>Ke Drive</span>`;
       }
     }
 
@@ -6004,7 +6406,7 @@
       const res = await fetch('/api/supabase-sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(videoName ? { videoName } : {}),
+        body: JSON.stringify(videoName ? { videoName, forceAll: true } : { forceAll: true }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) {
@@ -6138,7 +6540,7 @@
       });
 
       el.uploadStatusBox.className = 'feedback-banner success';
-      el.uploadStatusBox.innerHTML = `Berhasil mengunggah <strong>public/${data.filename}</strong> (${data.sizeMB} MB).`;
+      el.uploadStatusBox.innerHTML = `Berhasil mengunggah <strong>public/${escapeHtml(data.filename)}</strong> (${data.sizeMB} MB).`;
       appendLog(`[UPLOAD SELESAI] File public/${data.filename} siap digunakan!`, true);
 
       await loadAssets();
@@ -6154,7 +6556,7 @@
       }
 
       // If video file, auto-select as product video
-      if (file.name.endsWith('.mp4') || file.name.endsWith('.mov')) {
+      if (/\.(mp4|mov|mkv|webm)$/i.test(file.name)) {
         el.selectProductVideo.value = data.filename;
         if (state.currentProduct) {
           state.currentProduct.videoSource = data.filename;
@@ -6167,7 +6569,7 @@
         }
         syncFormToVariant();
         if (state.activeProductId && state.currentProduct) {
-          fetch(`/api/products/${state.activeProductId}`, {
+          fetch(`/api/products/${encodeURIComponent(state.activeProductId)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(state.currentProduct)
@@ -6176,7 +6578,7 @@
       }
 
       // If audio file, auto-select for active variant and offer auto-transcribe
-      if (file.name.endsWith('.mp3') || file.name.endsWith('.wav')) {
+      if (/\.(mp3|wav|m4a|aac)$/i.test(file.name)) {
         el.selectVoiceOver.value = data.filename;
         const v = state.currentProduct?.variants?.[state.activeVariantKey];
         if (v) {
@@ -6188,7 +6590,7 @@
 
         // Auto-save product so change is immediately persisted
         if (state.activeProductId && state.currentProduct) {
-          fetch(`/api/products/${state.activeProductId}`, {
+          fetch(`/api/products/${encodeURIComponent(state.activeProductId)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(state.currentProduct)
@@ -6246,13 +6648,17 @@
     state.activeTranscriptFile = filename;
     el.wordsTableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 25px;">Memuat kata subtitle...</td></tr>';
 
-    // Link audio player to matching audio if available
+    // Link audio player to exact matching audio if available
     const baseAudioName = filename.replace(/\.[^/.]+$/, '');
-    const matchingAudio = state.assets.voiceOvers.find(vo => vo.name.startsWith(baseAudioName));
+    const matchingAudio = (state.assets.voiceOvers || []).find(
+      vo => vo.name.replace(/\.[^/.]+$/, '') === baseAudioName
+    );
     if (matchingAudio) {
-      el.subtitleAudioPlayer.src = `/public/${encodeURIComponent(matchingAudio.name)}`;
+      el.subtitleAudioPlayer.src = `/public/${encodePublicPath(matchingAudio.name)}`;
     } else {
+      el.subtitleAudioPlayer.pause();
       el.subtitleAudioPlayer.removeAttribute('src');
+      el.subtitleAudioPlayer.load();
     }
 
     try {
@@ -6262,7 +6668,7 @@
       state.activeTranscriptWords = words;
       renderWordsTable();
     } catch (err) {
-      el.wordsTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color: var(--accent-rose);">Error: ${err.message}</td></tr>`;
+      el.wordsTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color: var(--accent-rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
     }
   }
 
@@ -6298,7 +6704,7 @@
         </td>
         <td class="num" style="color: var(--text-muted); font-size: 11px;">${durMs}ms</td>
         <td>
-          <input type="text" class="word-edit-input" data-index="${idx}" value="${escapeHtml(w.text)}">
+          <input type="text" class="word-edit-input" data-index="${idx}" value="${escapeHtml(String(w.text || '').trim())}">
         </td>
         <td>
           <div class="btn-action-cell">
@@ -6322,13 +6728,14 @@
     loadTranscript(el.selectTranscriptFile.value);
   });
 
-  // Inline Word Edit
+  // Inline Word Edit (selalu jaga spasi depan sesuai standar token @remotion/captions)
   el.wordsTableBody.addEventListener('input', e => {
     const inp = e.target.closest('.word-edit-input');
     if (!inp) return;
     const idx = parseInt(inp.dataset.index, 10);
     if (state.activeTranscriptWords[idx]) {
-      state.activeTranscriptWords[idx].text = inp.value;
+      const clean = inp.value.trim();
+      state.activeTranscriptWords[idx].text = clean ? ' ' + clean : '';
     }
   });
 
@@ -6496,6 +6903,8 @@
     el.btnClearReferenceScript.addEventListener('click', () => {
       if (el.inputReferenceScript) {
         el.inputReferenceScript.value = '';
+        syncFormToVariant();
+        triggerAutoSave();
         el.inputReferenceScript.focus();
         showToast({ type: 'info', title: 'Naskah Dikosongkan', message: 'Kolom naskah narasi acuan telah dibersihkan.' });
       }
@@ -6551,8 +6960,13 @@
   // Render Execution & Realtime SSE Stream (With Confirmation Modal)
   // -------------------------------------------------------------
   function syncRenderModalTargetDisplay(target) {
-    if (!el.renderModalOutputName || !state.currentProduct) return;
-    const rawName = (el.inputCustomOutputName?.value.trim() || state.currentProduct.name || 'video').replace(/[/\\?%*:|"<>]/g, '-').trim();
+    const isFrameMode = state.studioSubMode === 'frame' && Boolean(state.currentFrameProject);
+    const activeObj = isFrameMode ? state.currentFrameProject : state.currentProduct;
+    if (!el.renderModalOutputName || !activeObj) return;
+    const rawOutInput = isFrameMode
+      ? ($('inputFrameOutputName')?.value.trim() || '')
+      : (el.inputCustomOutputName?.value.trim() || '');
+    const rawName = (rawOutInput || activeObj.name || 'video').replace(/[/\\?%*:|"<>]/g, '-').trim();
     const effectiveTarget = target || document.querySelector('input[name="renderTargetOption"]:checked')?.value || 'all';
 
     if (effectiveTarget === 'v1') {
@@ -6593,6 +7007,11 @@
       if (el.consoleBox) {
         el.consoleBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
+      return;
+    }
+
+    if (state.studioSubMode === 'frame') {
+      $('btnFrameStartRender')?.click();
       return;
     }
 
@@ -6696,10 +7115,18 @@
       const quality = el.renderModalQuality?.value || 'balanced';
 
       const useGpu = el.chkGpuRender ? el.chkGpuRender.checked : false;
-      let customOutputName = el.inputCustomOutputName?.value.trim() || state.currentProduct.name;
+      const isFrameMode = state.studioSubMode === 'frame' && Boolean(state.currentFrameProject);
+      if (isFrameMode && typeof syncFormToFrameVariant === 'function') {
+        syncFormToFrameVariant();
+      }
+      const activeObj = isFrameMode ? state.currentFrameProject : state.currentProduct;
+      const activePid = isFrameMode ? state.activeFrameProjectId : state.activeProductId;
+      let customOutputName = isFrameMode
+        ? ($('inputFrameOutputName')?.value.trim() || activeObj.name)
+        : (el.inputCustomOutputName?.value.trim() || activeObj.name);
 
-      // Final check: Pastikan customOutputName tidak tertukar dengan produk lain
-      if (customOutputName && customOutputName !== state.currentProduct.name && Array.isArray(state.products)) {
+      // Final check: Pastikan customOutputName tidak tertukar dengan produk lain (khusus Mode 1)
+      if (!isFrameMode && customOutputName && customOutputName !== state.currentProduct.name && Array.isArray(state.products)) {
         const matchOther = state.products.find(p => p.id !== state.activeProductId && (p.name.trim().toLowerCase() === customOutputName.toLowerCase() || p.id === customOutputName));
         if (matchOther && state.currentProduct.customOutputName !== customOutputName) {
           console.warn(`[SAFETY] customOutputName "${customOutputName}" dibatalkan karena nama produk lain (${matchOther.name}). Menggunakan "${state.currentProduct.name}".`);
@@ -6707,14 +7134,22 @@
         }
       }
 
-      // Scroll smoothly down to Monitor Render Real-Time
-      if (el.consoleBox) {
+      // Scroll smoothly down to Monitor Render Real-Time (khusus Mode 1)
+      if (!isFrameMode && el.consoleBox) {
         el.consoleBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
 
       try {
         el.btnStartRender.disabled = true;
         el.btnCancelRender.style.display = 'inline-flex';
+        const frameStartBtn = $('btnFrameStartRender');
+        const frameCancelBtn = $('btnFrameCancelInline');
+        if (frameStartBtn) {
+          frameStartBtn.disabled = true;
+          frameStartBtn.innerHTML = `<span>⏳</span> <span>Menyiapkan Render...</span>`;
+        }
+        if (frameCancelBtn) frameCancelBtn.style.display = 'inline-flex';
+        if ($('frameResultCard')) $('frameResultCard').style.display = 'none';
         el.renderStatusPill.textContent = 'Merender';
         el.renderStatusPill.className = 'pill amber';
 
@@ -6734,8 +7169,8 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            productId: state.activeProductId,
-            productData: state.currentProduct,
+            productId: activePid,
+            productData: activeObj,
             target,
             fps,
             quality,
@@ -6750,6 +7185,13 @@
         showToast({ type: 'error', title: 'Gagal Render', message: err.message });
         el.btnStartRender.disabled = false;
         el.btnCancelRender.style.display = 'none';
+        const frameStartBtn = $('btnFrameStartRender');
+        const frameCancelBtn = $('btnFrameCancelInline');
+        if (frameStartBtn) {
+          frameStartBtn.disabled = false;
+          frameStartBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> <span>Render Video MP4</span>`;
+        }
+        if (frameCancelBtn) frameCancelBtn.style.display = 'none';
         el.renderStatusPill.textContent = 'Gagal';
         el.renderStatusPill.className = 'pill rose';
         if (el.headerProgressStrip) el.headerProgressStrip.style.display = 'none';
@@ -6786,6 +7228,8 @@
       const data = JSON.parse(e.data);
       state.isRendering = data.isRendering;
       el.btnCancelRender.style.display = data.isRendering ? 'inline-flex' : 'none';
+      const frameCancelBtn = $('btnFrameCancelInline');
+      if (frameCancelBtn) frameCancelBtn.style.display = data.isRendering ? 'inline-flex' : 'none';
       if (!data.isRendering) {
         el.btnStartRender.disabled = false;
         el.renderStatusPill.textContent = 'Siap';
@@ -6799,7 +7243,34 @@
             Mulai Render Video
           `;
         }
+        const frameBtn = $('btnFrameStartRender');
+        if (frameBtn) {
+          frameBtn.disabled = false;
+          frameBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> <span>Render Video MP4</span>`;
+        }
       }
+    });
+
+    es.addEventListener('frame_enhance_progress', e => {
+      try {
+        const p = JSON.parse(e.data);
+        const pct = Math.min(100, Math.max(0, Number(p.percent) || 0));
+        const box = $('frameEnhanceProgressBox');
+        const txt = $('frameEnhanceProgressText');
+        const pctEl = $('frameEnhanceProgressPct');
+        const fill = $('frameEnhanceProgressFill');
+        const btnFast = $('btnFrameEnhanceFast');
+        const btnAi = $('btnFrameEnhanceAi');
+        if (box) box.style.display = 'flex';
+        if (txt && p.message) txt.textContent = p.message;
+        if (pctEl) pctEl.textContent = `${pct}%`;
+        if (fill) fill.style.width = `${pct}%`;
+        if (p.mode === 'fast' && btnFast && btnFast.disabled) {
+          btnFast.innerHTML = `<span>⏳ ${pct}%</span>`;
+        } else if (btnAi && btnAi.disabled) {
+          btnAi.innerHTML = `<span>⏳ ${pct}%</span>`;
+        }
+      } catch (_) { }
     });
 
     es.addEventListener('progress', e => {
@@ -6845,6 +7316,14 @@
         paneBtn.disabled = true;
         paneBtn.innerHTML = `⏳ Merender ${Math.round(pct)}%`;
       }
+      const frameBtn = $('btnFrameStartRender');
+      if (frameBtn) {
+        frameBtn.disabled = true;
+        const etaNote = p.eta && p.eta !== '-' ? ` · sisa ~${p.eta}` : '';
+        frameBtn.innerHTML = `<span>⏳</span> <span>Merender ${Math.round(pct)}%${etaNote}</span>`;
+      }
+      const frameCancelBtn = $('btnFrameCancelInline');
+      if (frameCancelBtn) frameCancelBtn.style.display = 'inline-flex';
       if (el.renderStatusPill) {
         el.renderStatusPill.textContent = `Merender ${Math.round(pct)}%`;
         el.renderStatusPill.className = 'pill amber';
@@ -6878,6 +7357,13 @@
         paneBtn.disabled = false;
         paneBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> Mulai Render Video`;
       }
+      const frameBtn = $('btnFrameStartRender');
+      if (frameBtn) {
+        frameBtn.disabled = false;
+        frameBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> <span>Render Video MP4</span>`;
+      }
+      const frameCancelBtn = $('btnFrameCancelInline');
+      if (frameCancelBtn) frameCancelBtn.style.display = 'none';
 
       if (data.cancelled) {
         el.renderStatusPill.textContent = 'Dibatalkan';
@@ -6890,22 +7376,58 @@
         appendLog('[FINISH] Render selesai sempurna! Video siap diputar di galeri.', true);
         loadVideos();
 
-        // Switch Layar HP ke Mode Render dan putar video output yang baru selesai
-        const modeSeg = $('playerModeSeg');
-        if (modeSeg) {
-          const rBtn = modeSeg.querySelector('button[data-mode="render"]');
-          if (rBtn) rBtn.click();
-        }
-
         const firstOut = data.outputs?.[0];
+        let autoDriveTriggered = false;
+        if (state.studioSubMode === 'frame') {
+          // Di mode Video Bingkai, pertahankan kanvas bersih & tampilkan Kartu Hasil Instan di bawah kanvas
+          const resCard = $('frameResultCard');
+          const resTitle = $('frameResultFileName');
+          const resDl = $('btnFrameResultDownload');
+          const resOpen = $('btnFrameResultOpen');
+          const resDrive = $('btnFrameResultDrive');
+          if (resCard && firstOut) {
+            const outUrl = `/out/${encodeOutPath(firstOut)}`;
+            const cleanName = String(firstOut).split('/').pop() || firstOut;
+            if (resTitle) {
+              resTitle.textContent = cleanName;
+              resTitle.title = `out/${firstOut}`;
+            }
+            if (resDl) {
+              resDl.href = outUrl;
+              resDl.download = cleanName;
+            }
+            if (resOpen) resOpen.href = outUrl;
+            if (resDrive) resDrive.dataset.video = firstOut;
+            resCard.dataset.projectId = state.activeFrameProjectId || '';
+            resCard.style.display = 'flex';
+            updateAllQueueUI();
+            if ($('chkFrameAutoUploadDrive')?.checked) {
+              autoDriveTriggered = true;
+              enqueueVideoForGDrive(firstOut);
+            }
+          }
+        } else {
+          // Mode 1 (4 Babak): Switch Layar HP ke Mode Render dan putar video output yang baru selesai
+          const modeSeg = $('playerModeSeg');
+          if (modeSeg) {
+            const rBtn = modeSeg.querySelector('button[data-mode="render"]');
+            if (rBtn) rBtn.click();
+          }
+          if (firstOut) {
+            playVideo(firstOut);
+          }
+        }
         showToast({
           type: 'success',
           title: 'Render selesai',
-          message: 'Video siap! Klik tombol untuk langsung upload ke Google Drive.',
+          message: autoDriveTriggered
+            ? 'Video siap & otomatis masuk antrean upload Google Drive!'
+            : 'Video siap! Klik tombol untuk langsung upload ke Google Drive.',
           duration: 10000,
-          actionLabel: 'Upload ke Drive',
+          actionLabel: autoDriveTriggered ? 'Buka Folder Drive' : 'Upload ke Drive',
           onAction: () => {
-            if (firstOut) uploadVideoToGDrive(firstOut);
+            if (autoDriveTriggered) openGDriveFolderInBrowser();
+            else if (firstOut) enqueueVideoForGDrive(firstOut);
             else openGDriveFolderInBrowser();
           }
         });
@@ -6916,21 +7438,29 @@
       }
     });
 
-    es.addEventListener('transcribe-done', e => {
+    es.addEventListener('transcribe-done', async e => {
       const data = JSON.parse(e.data);
       appendLog(`[TRANSKRIBSI SELESAI] File ${data.jsonFile} (${data.wordsCount} kata)`, true);
-      loadAssets();
+      await loadAssets();
+      updateVoiceOverStatusPill(el.selectVoiceOver?.value);
       if (el.btnSmartProcessVO) {
         el.btnSmartProcessVO.disabled = false;
-        el.btnSmartProcessVO.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg> ⚡ Proses Pintar VO`;
+        el.btnSmartProcessVO.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg> Proses Pintar VO`;
       }
       showToast({
         type: 'success',
-        title: '⚡ Pemrosesan VO Selesai!',
+        title: 'Pemrosesan VO Selesai',
         message: `File ${data.jsonFile} (${data.wordsCount} kata) berhasil diproses dan siap digunakan.`,
         duration: 4000
       });
-      if (state.activeTranscriptFile && state.activeTranscriptFile.includes(data.jsonFile.replace(/\.json$/, ''))) {
+      const curVoJson = el.selectVoiceOver?.value ? el.selectVoiceOver.value.replace(/\.[^/.]+$/, '.json') : '';
+      const isSubTabActive = el.tabSubtitles?.classList.contains('active');
+      if (
+        data.jsonFile &&
+        (state.activeTranscriptFile === data.jsonFile ||
+          (isSubTabActive && (!state.activeTranscriptFile || curVoJson === data.jsonFile)))
+      ) {
+        if (el.selectTranscriptFile) el.selectTranscriptFile.value = data.jsonFile;
         loadTranscript(data.jsonFile);
       }
     });
@@ -6939,7 +7469,7 @@
       const data = JSON.parse(e.data);
       if (el.btnSmartProcessVO) {
         el.btnSmartProcessVO.disabled = false;
-        el.btnSmartProcessVO.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg> ⚡ Proses Pintar VO`;
+        el.btnSmartProcessVO.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg> Proses Pintar VO`;
       }
       showToast({
         type: 'error',
@@ -6972,6 +7502,25 @@
       } catch (_) { }
     });
 
+    es.addEventListener('frame_download_progress', e => {
+      try {
+        const data = JSON.parse(e.data);
+        const banner = $('frameDownloadBanner');
+        if (!banner) return;
+        banner.style.display = 'block';
+        if (data.step === 'error') {
+          banner.className = 'feedback-banner error';
+          banner.textContent = data.message || 'Gagal mengunduh video.';
+        } else if (data.step === 'done') {
+          banner.className = 'feedback-banner success';
+          banner.textContent = data.message || 'Video berhasil diunduh!';
+        } else {
+          banner.className = 'feedback-banner warn';
+          banner.textContent = data.message || 'Mengunduh video...';
+        }
+      } catch (_) { }
+    });
+
     es.addEventListener('files_changed', e => {
       try {
         const data = JSON.parse(e.data);
@@ -7000,9 +7549,18 @@
       try {
         if (scopes.includes('assets')) {
           await loadAssets();
+          if (state.activeFrameProjectId && typeof loadFrameAssets === 'function') {
+            await loadFrameAssets(state.activeFrameProjectId);
+          }
+          if (typeof populateFrameAssetSelectors === 'function') {
+            populateFrameAssetSelectors();
+          }
           if (typeof loadPublicBrowser === 'function') {
             await loadPublicBrowser();
           }
+        }
+        if (scopes.includes('frame_projects') && typeof loadFrameProjectsList === 'function') {
+          await loadFrameProjectsList({ preserveActive: true });
         }
         if (scopes.includes('products')) {
           await loadProductsList({ preserveActive: true });
@@ -7055,6 +7613,7 @@
     if (!videoName) {
       el.videoPreview.pause();
       el.videoPreview.removeAttribute('src');
+      el.videoPreview.load();
       el.playerEmptyMsg.style.display = 'flex';
       el.videoMetaText.textContent = '-';
       el.btnOpenExternal.style.display = 'none';
@@ -7066,7 +7625,16 @@
       return;
     }
 
-    const videoUrl = `/out/${encodeURIComponent(videoName)}`;
+    const modeSeg = $('playerModeSeg');
+    if (modeSeg) {
+      const rBtn = modeSeg.querySelector('button[data-mode="render"]');
+      if (rBtn && !rBtn.classList.contains('active')) rBtn.click();
+    }
+    if (el.playerStillImage) el.playerStillImage.style.display = 'none';
+    if (el.btnExitStillView) el.btnExitStillView.style.display = 'none';
+    el.videoPreview.style.display = 'block';
+
+    const videoUrl = `/out/${encodeOutPath(videoName)}`;
     el.videoPreview.src = videoUrl;
     el.playerEmptyMsg.style.display = 'none';
     el.videoPreview.play().catch(() => { });
@@ -7076,6 +7644,7 @@
     el.btnOpenExternal.href = videoUrl;
     el.btnDownloadVideo.style.display = 'inline-flex';
     el.btnDownloadVideo.href = videoUrl;
+    el.btnDownloadVideo.download = String(videoName).split('/').pop() || videoName;
     if (el.btnUploadToGDrive) {
       el.btnUploadToGDrive.style.display = 'inline-flex';
       updateAllQueueUI();
@@ -7091,8 +7660,8 @@
       }
       if (el.btnDownloadCover) {
         el.btnDownloadCover.style.display = 'inline-flex';
-        el.btnDownloadCover.href = `/out/${encodeURIComponent(vidObj.coverFile)}`;
-        el.btnDownloadCover.download = vidObj.coverFile;
+        el.btnDownloadCover.href = `/out/${encodeOutPath(vidObj.coverFile)}`;
+        el.btnDownloadCover.download = String(vidObj.coverFile).split('/').pop() || vidObj.coverFile;
       }
       if (el.btnRenderCoverPlayer) el.btnRenderCoverPlayer.style.display = 'none';
     } else {
@@ -7128,16 +7697,20 @@
         fetch('/api/public-files').then(r => r.ok ? r.json() : []).catch(() => [])
       ]);
 
+      const reviewVideos = resVideos.filter(v => v.category !== 'frame');
+      const frameVideos = resVideos.filter(v => v.category === 'frame');
       const mediaFiles = resRaw.filter(f => f.category !== 'SFX Audio' && f.category !== 'BGM Music');
       const sfxFiles = resRaw.filter(f => f.category === 'SFX Audio' || f.category === 'BGM Music');
 
       publicState.previews = resPreviews;
-      publicState.videos = resVideos;
+      publicState.videos = reviewVideos;
+      publicState.frameVideos = frameVideos;
       publicState.media = mediaFiles;
       publicState.sfx = sfxFiles;
 
       if (el.countPublicPreviews) el.countPublicPreviews.textContent = resPreviews.length;
-      if (el.countPublicVideos) el.countPublicVideos.textContent = resVideos.length;
+      if (el.countPublicVideos) el.countPublicVideos.textContent = reviewVideos.length;
+      if (el.countPublicFrameVideos) el.countPublicFrameVideos.textContent = frameVideos.length;
       if (el.countPublicMedia) el.countPublicMedia.textContent = mediaFiles.length;
       if (el.countPublicSfx) el.countPublicSfx.textContent = sfxFiles.length;
       if (el.headerPublicCount) el.headerPublicCount.textContent = resPreviews.length + resVideos.length + mediaFiles.length;
@@ -7180,84 +7753,92 @@
         }
       }
 
-      // Render 2: Rendered Videos Table in Public Tab
-      if (el.publicVideosTableBody) {
-        el.publicVideosTableBody.innerHTML = '';
-        if (resVideos.length === 0) {
-          el.publicVideosTableBody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding: 24px; color: var(--text-faint);">Belum ada video di folder out/</td></tr>';
-        } else {
-          resVideos.forEach(v => {
-            const isV1 = v.name.includes('v1');
-            const isV2 = v.name.includes('v2');
-            const variantPill = isV1
-              ? '<span class="pill" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); font-weight: 700;">Versi 1 (V1)</span>'
-              : (isV2 ? '<span class="pill" style="background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); font-weight: 700;">Versi 2 (V2)</span>' : '<span class="pill neutral">Video MP4</span>');
-            const dateStr = new Date(v.mtime).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'medium' });
-
-            const isCurrent = (v.name === activeUploadVideoName);
-            const qIdx = gdriveUploadQueue.indexOf(v.name);
-            const isQueued = (qIdx !== -1);
-            const isUploaded = gdriveUploadedMap.has(v.name);
-
-            let gdriveBtnHtml = `${svgIcon('upload')} <span>Upload</span>`;
-            let gdriveBtnStyle = '';
-            let gdriveBtnDisabled = '';
-            let gdriveBtnTitle = 'Unggah video ini ke Google Drive dan simpan otomatis ke database Supabase';
-
-            if (isCurrent) {
-              gdriveBtnHtml = `<span>⏳</span> <span>${currentUploadPercent}%</span>`;
-              gdriveBtnStyle = 'color: #38bdf8; background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.35);';
-              gdriveBtnDisabled = 'disabled';
-              gdriveBtnTitle = `Sedang diunggah ke Google Drive (${currentUploadPercent}%)`;
-            } else if (isQueued) {
-              gdriveBtnHtml = `${svgIcon('clock')} <span>Antrean #${qIdx + 1}</span>`;
-              gdriveBtnStyle = 'color: #fbbf24; background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35);';
-              gdriveBtnDisabled = 'disabled';
-              gdriveBtnTitle = `Dalam antrean upload ke Google Drive (urutan #${qIdx + 1})`;
-            } else if (isUploaded) {
-              gdriveBtnHtml = `${svgIcon('check')} <span>Selesai</span>`;
-              gdriveBtnStyle = 'color: #34d399; background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.3);';
-              gdriveBtnTitle = 'Sudah terunggah di Google Drive (klik untuk unggah ulang dan perbarui database)';
-            }
-
-            const tr = document.createElement('tr');
-            tr.innerHTML = `
-              <td style="font-weight: 500;">${escapeHtml(v.name)}</td>
-              <td>${variantPill}</td>
-              <td class="num" style="text-align: right;">${formatBytes(v.size)}</td>
-              <td class="num" style="text-align: right;">${dateStr}</td>
-              <td class="col-actions">
-                <div class="row-actions">
-                  <button class="btn small btn-play-public-video" data-video="${escapeHtml(v.name)}" title="Putar di pemutar video">
-                    <svg class="ic" aria-hidden="true"><use href="#i-frame-play"></use></svg>
-                    <span>Putar</span>
-                  </button>
-                  <button class="btn small btn-upload-gdrive-row" data-video="${escapeHtml(v.name)}" ${gdriveBtnDisabled} style="${gdriveBtnStyle}" title="${gdriveBtnTitle}">
-                    ${gdriveBtnHtml}
-                  </button>
-                  <a class="btn small" href="/out/${encodeURIComponent(v.name)}" download title="Unduh video MP4">
-                    <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg>
-                    <span>MP4</span>
-                  </a>
-                  ${v.coverFile ? `
-                  <button type="button" class="btn small btn-action-cover btn-view-cover-modal" data-cover="${escapeHtml(v.coverFile)}" data-video="${escapeHtml(v.name)}" title="Lihat Cover JPG langsung tanpa perlu unduh">
-                    <svg class="ic" aria-hidden="true"><use href="#i-eye"></use></svg>
-                    <span>Cover</span>
-                  </button>` : `
-                  <button type="button" class="btn small btn-render-cover-row" data-video="${escapeHtml(v.name)}" title="Render Cover Thumbnail JPG untuk video ini">
-                    <svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg>
-                    <span>+Cover</span>
-                  </button>`}
-                  <button class="btn small danger icon-only btn-del-public-video" data-video="${escapeHtml(v.name)}" title="Hapus file video ini">
-                    <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg>
-                  </button>
-                </div>
-              </td>
-            `;
-            el.publicVideosTableBody.appendChild(tr);
-          });
+      // Helper untuk merender baris tabel video (dipakai oleh Video Review 4 Babak & Video Bingkai)
+      const renderVideoTableRows = (tbody, list, emptyMsg, isFrameList = false) => {
+        if (!tbody) return;
+        tbody.innerHTML = '';
+        if (list.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 24px; color: var(--text-faint);">${emptyMsg}</td></tr>`;
+          return;
         }
-      }
+        list.forEach(v => {
+          const displayName = v.displayName || String(v.name).split('/').pop() || v.name;
+          const isV1 = displayName.includes('v1');
+          const isV2 = displayName.includes('v2');
+          const variantPill = isFrameList
+            ? '<span class="pill amber">Video Bingkai · IG</span>'
+            : (isV1
+              ? '<span class="pill" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); font-weight: 700;">Versi 1 (V1)</span>'
+              : (isV2 ? '<span class="pill" style="background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); font-weight: 700;">Versi 2 (V2)</span>' : '<span class="pill neutral">Video MP4</span>'));
+          const dateStr = new Date(v.mtime).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'medium' });
+
+          const isCurrent = (v.name === activeUploadVideoName);
+          const qIdx = gdriveUploadQueue.indexOf(v.name);
+          const isQueued = (qIdx !== -1);
+          const isUploaded = gdriveUploadedMap.has(v.name) || gdriveUploadedMap.has(displayName);
+
+          let gdriveBtnHtml = `${svgIcon('upload')} <span>Upload</span>`;
+          let gdriveBtnStyle = '';
+          let gdriveBtnDisabled = '';
+          let gdriveBtnTitle = 'Unggah video ini ke Google Drive dan simpan otomatis ke database Supabase';
+
+          if (isCurrent) {
+            gdriveBtnHtml = `<span>⏳</span> <span>${currentUploadPercent}%</span>`;
+            gdriveBtnStyle = 'color: #38bdf8; background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.35);';
+            gdriveBtnDisabled = 'disabled';
+            gdriveBtnTitle = `Sedang diunggah ke Google Drive (${currentUploadPercent}%)`;
+          } else if (isQueued) {
+            gdriveBtnHtml = `${svgIcon('clock')} <span>Antrean #${qIdx + 1}</span>`;
+            gdriveBtnStyle = 'color: #fbbf24; background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35);';
+            gdriveBtnDisabled = 'disabled';
+            gdriveBtnTitle = `Dalam antrean upload ke Google Drive (urutan #${qIdx + 1})`;
+          } else if (isUploaded) {
+            gdriveBtnHtml = `${svgIcon('check')} <span>Selesai</span>`;
+            gdriveBtnStyle = 'color: #34d399; background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.3);';
+            gdriveBtnTitle = 'Sudah terunggah di Google Drive (klik untuk unggah ulang dan perbarui database)';
+          }
+
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td style="font-weight: 500;" title="out/${escapeHtml(v.name)}">${escapeHtml(displayName)}</td>
+            <td>${variantPill}</td>
+            <td class="num" style="text-align: right;">${formatBytes(v.size)}</td>
+            <td class="num" style="text-align: right;">${dateStr}</td>
+            <td class="col-actions">
+              <div class="row-actions">
+                <button class="btn small btn-play-public-video" data-video="${escapeHtml(v.name)}" title="Putar di pemutar video">
+                  <svg class="ic" aria-hidden="true"><use href="#i-frame-play"></use></svg>
+                  <span>Putar</span>
+                </button>
+                <button class="btn small btn-upload-gdrive-row" data-video="${escapeHtml(v.name)}" ${gdriveBtnDisabled} style="${gdriveBtnStyle}" title="${gdriveBtnTitle}">
+                  ${gdriveBtnHtml}
+                </button>
+                <a class="btn small" href="/out/${encodeOutPath(v.name)}" download="${escapeHtml(displayName)}" title="Unduh video MP4">
+                  <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg>
+                  <span>MP4</span>
+                </a>
+                ${v.coverFile ? `
+                <button type="button" class="btn small btn-action-cover btn-view-cover-modal" data-cover="${escapeHtml(v.coverFile)}" data-video="${escapeHtml(v.name)}" title="Lihat Cover JPG langsung tanpa perlu unduh">
+                  <svg class="ic" aria-hidden="true"><use href="#i-eye"></use></svg>
+                  <span>Cover</span>
+                </button>` : (isFrameList ? '' : `
+                <button type="button" class="btn small btn-render-cover-row" data-video="${escapeHtml(v.name)}" title="Render Cover Thumbnail JPG untuk video ini">
+                  <svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg>
+                  <span>+Cover</span>
+                </button>`)}
+                <button class="btn small danger icon-only btn-del-public-video" data-video="${escapeHtml(v.name)}" title="Hapus file video ini">
+                  <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg>
+                </button>
+              </div>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      };
+
+      // Render 2: Video Review 4 Babak (out/) & Video Bingkai (out/video-bingkai/)
+      renderVideoTableRows(el.publicVideosTableBody, reviewVideos, 'Belum ada video review 4 babak di folder out/', false);
+      renderVideoTableRows(el.publicFrameVideosTableBody, frameVideos, 'Belum ada video bingkai di folder out/video-bingkai/', true);
 
       // Render 3: Berkas Media Produk (Video Mentah, Voiceover, Transkrip)
       if (el.publicMediaTableBody) {
@@ -7383,18 +7964,24 @@
   }
 
   // Segmented view filter for Menu Public
+  function switchPublicGalleryView(view) {
+    const targetView = view || 'videos';
+    document.querySelectorAll('.public-view-filter').forEach(b => {
+      const isMatch = b.dataset.view === targetView;
+      b.classList.toggle('primary', isMatch);
+      b.classList.toggle('active', isMatch);
+    });
+    if (el.publicVideosView) el.publicVideosView.style.display = targetView === 'videos' ? 'block' : 'none';
+    if (el.publicFrameVideosView) el.publicFrameVideosView.style.display = targetView === 'frame_videos' ? 'block' : 'none';
+    if (el.publicPreviewsView) el.publicPreviewsView.style.display = targetView === 'previews' ? 'block' : 'none';
+    if (el.publicMediaView) el.publicMediaView.style.display = targetView === 'media' ? 'block' : 'none';
+    if (el.publicSfxView) el.publicSfxView.style.display = targetView === 'sfx' ? 'block' : 'none';
+    filterPublicBrowser();
+  }
+
   document.querySelectorAll('.public-view-filter').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.public-view-filter').forEach(b => {
-        b.classList.remove('primary', 'active');
-      });
-      btn.classList.add('primary', 'active');
-      const view = btn.dataset.view;
-      if (el.publicVideosView) el.publicVideosView.style.display = view === 'videos' ? 'block' : 'none';
-      if (el.publicPreviewsView) el.publicPreviewsView.style.display = view === 'previews' ? 'block' : 'none';
-      if (el.publicMediaView) el.publicMediaView.style.display = view === 'media' ? 'block' : 'none';
-      if (el.publicSfxView) el.publicSfxView.style.display = view === 'sfx' ? 'block' : 'none';
-      filterPublicBrowser();
+      switchPublicGalleryView(btn.dataset.view);
     });
   });
 
@@ -7405,29 +7992,30 @@
       el.btnClearPublicSearch.style.display = q ? 'block' : 'none';
     }
 
-    // Filter Videos Table
-    if (el.publicVideosTableBody) {
+    // Filter Videos Table & Frame Videos Table
+    [el.publicVideosTableBody, el.publicFrameVideosTableBody].forEach(tbody => {
+      if (!tbody) return;
       let visible = 0;
-      el.publicVideosTableBody.querySelectorAll('tr').forEach(tr => {
+      tbody.querySelectorAll('tr').forEach(tr => {
         if (tr.classList.contains('no-search-results')) return;
         if (tr.querySelector('td[colspan]')) return;
         const match = tr.textContent.toLowerCase().includes(q);
         tr.style.display = match ? '' : 'none';
         if (match) visible++;
       });
-      let noRes = el.publicVideosTableBody.querySelector('.no-search-results');
+      let noRes = tbody.querySelector('.no-search-results');
       if (visible === 0 && q) {
         if (!noRes) {
           noRes = document.createElement('tr');
           noRes.className = 'no-search-results';
-          el.publicVideosTableBody.appendChild(noRes);
+          tbody.appendChild(noRes);
         }
         noRes.innerHTML = `<td colspan="5" style="text-align:center; padding: 24px; color: var(--text-faint);">Tidak ada video yang cocok dengan "<strong>${escapeHtml(q)}</strong>"</td>`;
         noRes.style.display = '';
       } else if (noRes) {
         noRes.style.display = 'none';
       }
-    }
+    });
 
     // Filter Previews Grid
     if (el.publicPreviewsGrid) {
@@ -7593,13 +8181,57 @@
     });
   }
 
-  // Action Delegation for Public Videos Table
-  if (el.publicVideosTableBody) {
-    el.publicVideosTableBody.addEventListener('click', async e => {
+  // Modal Pemutar Video Inline (agar tombol Putar di Galeri tidak memicu download browser/IDM)
+  function openInlineVideoModal(videoRel) {
+    const modal = $('modalInlineVideoPlayer');
+    const vidEl = $('inlineVideoPlayerEl');
+    const titleEl = $('modalInlineVideoTitle');
+    const dlBtn = $('btnInlineVideoDownload');
+    if (!modal || !vidEl || !videoRel) return;
+    const cleanName = String(videoRel).split('/').pop() || videoRel;
+    const url = `/out/${encodeOutPath(videoRel)}`;
+    if (titleEl) {
+      titleEl.textContent = cleanName;
+      titleEl.title = `out/${videoRel}`;
+    }
+    if (dlBtn) {
+      dlBtn.href = url;
+      dlBtn.download = cleanName;
+    }
+    vidEl.src = url;
+    modal.style.display = 'flex';
+    vidEl.play().catch(() => { });
+  }
+
+  function closeInlineVideoModal() {
+    const modal = $('modalInlineVideoPlayer');
+    const vidEl = $('inlineVideoPlayerEl');
+    if (vidEl) {
+      vidEl.pause();
+      vidEl.removeAttribute('src');
+      vidEl.load();
+    }
+    if (modal) modal.style.display = 'none';
+  }
+
+  $('btnCloseInlineVideoModal')?.addEventListener('click', closeInlineVideoModal);
+  $('btnCloseInlineVideoModal2')?.addEventListener('click', closeInlineVideoModal);
+  $('modalInlineVideoPlayer')?.addEventListener('click', e => {
+    if (e.target === $('modalInlineVideoPlayer')) closeInlineVideoModal();
+  });
+
+  // Action Delegation for Public Videos Tables (Video Review 4 Babak & Video Bingkai)
+  [el.publicVideosTableBody, el.publicFrameVideosTableBody].filter(Boolean).forEach(tbody => {
+    tbody.addEventListener('click', async e => {
       const playBtn = e.target.closest('.btn-play-public-video');
       if (playBtn && playBtn.dataset.video) {
+        const vName = playBtn.dataset.video;
+        if (vName.startsWith('video-bingkai/')) {
+          openInlineVideoModal(vName);
+          return;
+        }
         switchTab('studio');
-        playVideo(playBtn.dataset.video);
+        playVideo(vName);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
@@ -7622,22 +8254,24 @@
       const delBtn = e.target.closest('.btn-del-public-video');
       if (delBtn && delBtn.dataset.video) {
         const videoName = delBtn.dataset.video;
+        const cleanDisplay = String(videoName).split('/').pop() || videoName;
         const ok = await showConfirmDialog({
           title: 'Hapus Video Hasil Render?',
-          message: `Hapus berkas video <strong>${escapeHtml(videoName)}</strong>?`,
-          subtext: 'Berkas video MP4 ini akan dihapus permanen dari folder out/ dan tidak dapat dipulihkan.',
+          message: `Hapus berkas video <strong>${escapeHtml(cleanDisplay)}</strong>?`,
+          subtext: `Berkas video MP4 ini akan dihapus permanen dari folder out/${videoName.startsWith('video-bingkai/') ? 'video-bingkai/' : ''} dan tidak dapat dipulihkan.`,
           confirmText: 'Hapus Video',
           isDanger: true
         });
         if (!ok) return;
         try {
-          const res = await fetch(`/api/videos?file=${encodeURIComponent(videoName)}`, { method: 'DELETE' });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || 'Gagal menghapus');
-          showToast({ type: 'success', title: 'Video Dihapus', message: `${videoName} berhasil dihapus dari out/` });
-          if (el.selectOutputVideo.value === videoName) {
+          if ((el.selectOutputVideo && el.selectOutputVideo.value === videoName) || (el.videoPreview?.src || '').includes(encodeOutPath(videoName))) {
             playVideo('');
+            await new Promise(r => setTimeout(r, 120));
           }
+          const res = await fetch(`/api/videos?file=${encodeURIComponent(videoName)}`, { method: 'DELETE' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `Gagal menghapus video (HTTP ${res.status})`);
+          showToast({ type: 'success', title: 'Video Dihapus', message: `${cleanDisplay} berhasil dihapus.` });
           await loadVideos();
           await loadPublicBrowser();
         } catch (err) {
@@ -7645,7 +8279,7 @@
         }
       }
     });
-  }
+  });
 
   // Action Delegation for Deleting Public Media & SFX Files
   async function handlePublicFileDelete(fileName) {
@@ -7658,15 +8292,28 @@
     });
     if (!ok) return;
     try {
+      const encPath = encodePublicPath(fileName);
+      let releasedMedia = false;
+      [$('scrubberVideo'), $('coverSourceVideo'), $('frameLiveVideo'), $('frameLiveBgVideo'), el.subtitleAudioPlayer].forEach(mediaEl => {
+        if (mediaEl && (mediaEl.getAttribute('src') || '').includes(encPath)) {
+          mediaEl.pause();
+          mediaEl.removeAttribute('src');
+          mediaEl.removeAttribute('data-loaded-src');
+          mediaEl.load();
+          releasedMedia = true;
+        }
+      });
+      if (releasedMedia) {
+        await new Promise(r => setTimeout(r, 120));
+      }
       const res = await fetch(`/api/public-files?file=${encodeURIComponent(fileName)}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menghapus berkas');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Gagal menghapus berkas (HTTP ${res.status})`);
       showToast({ type: 'success', title: 'Berkas Dihapus', message: `${fileName} berhasil dihapus dari folder public/` });
       await loadAssets();
       if (typeof loadPublicBrowser === 'function') {
         await loadPublicBrowser();
       }
-      await loadPublicBrowser();
     } catch (err) {
       showToast({ type: 'error', title: 'Gagal Hapus', message: err.message });
     }
@@ -7700,6 +8347,21 @@
           body: JSON.stringify({ folder: 'out' })
         });
         showToast({ type: 'info', title: 'Folder out/ Dibuka', message: 'Membuka folder out/ di Windows File Explorer.' });
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal Membuka Folder', message: err.message });
+      }
+    });
+  }
+
+  if (el.btnOpenOutFrameFolder) {
+    el.btnOpenOutFrameFolder.addEventListener('click', async () => {
+      try {
+        await fetch('/api/open-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ folder: 'out-frame' })
+        });
+        showToast({ type: 'info', title: 'Folder Video Bingkai Dibuka', message: 'Membuka folder out/video-bingkai/ di Windows File Explorer.' });
       } catch (err) {
         showToast({ type: 'error', title: 'Gagal Membuka Folder', message: err.message });
       }
@@ -7750,6 +8412,16 @@
     const trigger = document.createElement('button');
     trigger.type = 'button';
     trigger.className = 'custom-select-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    if (selectEl.id) {
+      const assocLabel = document.querySelector(`label[for="${selectEl.id}"]`);
+      if (assocLabel && assocLabel.textContent.trim()) {
+        trigger.setAttribute('aria-label', assocLabel.textContent.replace(/\s+/g, ' ').trim());
+      }
+    } else if (selectEl.title) {
+      trigger.setAttribute('aria-label', selectEl.title);
+    }
     if (selectEl.style.height) trigger.style.height = selectEl.style.height;
     if (selectEl.style.fontSize) trigger.style.fontSize = selectEl.style.fontSize;
     if (selectEl.disabled) trigger.disabled = true;
@@ -7759,6 +8431,7 @@
 
     const arrowSpan = document.createElement('span');
     arrowSpan.className = 'custom-select-arrow';
+    arrowSpan.setAttribute('aria-hidden', 'true');
     arrowSpan.innerHTML = `
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="6 9 12 15 18 9"></polyline>
@@ -7774,15 +8447,46 @@
 
     const optionsList = document.createElement('div');
     optionsList.className = 'custom-select-options';
+    optionsList.setAttribute('role', 'listbox');
     dropdown.appendChild(optionsList);
+
+    let focusedIdx = -1;
+
+    function setFocusedOption(idx) {
+      const items = Array.from(optionsList.querySelectorAll('.custom-select-option'));
+      if (items.length === 0) {
+        focusedIdx = -1;
+        return;
+      }
+      const clamped = Math.max(0, Math.min(items.length - 1, idx));
+      focusedIdx = clamped;
+      items.forEach((it, i) => it.classList.toggle('is-focused', i === clamped));
+      items[clamped]?.scrollIntoView({ block: 'nearest' });
+    }
+
+    function renderTriggerValue(match) {
+      if (match && match.dataset.color) {
+        valueSpan.innerHTML = `<span class="custom-select-swatch" style="width:11px;height:11px;display:inline-block;margin-right:7px;background:${match.dataset.color};color:${match.dataset.color};border-radius:50%;vertical-align:middle;box-shadow:0 0 6px currentColor;"></span><span>${escapeHtml(match.textContent)}</span>`;
+      } else if (match && match.dataset.orderNum) {
+        valueSpan.innerHTML = `<span class="custom-select-num">${escapeHtml(match.dataset.orderNum)}</span><span class="custom-select-val-text">${escapeHtml(match.textContent)}</span>`;
+      } else if (match && match.dataset.shape) {
+        valueSpan.textContent = match.textContent;
+      } else {
+        valueSpan.textContent = match ? match.textContent : (selectEl.value || '-- Pilih --');
+      }
+      const titleTxt = match
+        ? (match.dataset.orderNum ? `#${match.dataset.orderNum} · ${match.textContent}` : match.textContent)
+        : (selectEl.value || '');
+      valueSpan.title = titleTxt;
+      trigger.title = titleTxt;
+    }
 
     function rebuildOptions() {
       optionsList.innerHTML = '';
       const opts = Array.from(selectEl.options);
 
       const selectedOpt = selectEl.options[selectEl.selectedIndex] || opts[0];
-      valueSpan.textContent = selectedOpt ? selectedOpt.textContent : (selectEl.value || '-- Pilih --');
-      valueSpan.title = valueSpan.textContent;
+      renderTriggerValue(selectedOpt);
 
       if (opts.length === 0) {
         const emptyItem = document.createElement('div');
@@ -7792,11 +8496,14 @@
         return;
       }
 
-      opts.forEach(opt => {
+      opts.forEach((opt, optIdx) => {
         const item = document.createElement('div');
         const isSelected = opt.value === selectEl.value || (!selectEl.value && opt === selectedOpt);
         item.className = 'custom-select-option' + (isSelected ? ' is-selected' : '');
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', isSelected ? 'true' : 'false');
         item.dataset.value = opt.value;
+        item.dataset.index = String(optIdx);
 
         if (opt.dataset.color || opt.dataset.sub || opt.dataset.shape) {
           item.classList.add('has-rich-meta');
@@ -7832,6 +8539,18 @@
 
           richLeft.appendChild(labelBox);
           item.appendChild(richLeft);
+        } else if (opt.dataset.orderNum) {
+          const numberedWrap = document.createElement('span');
+          numberedWrap.className = 'custom-select-opt-numbered';
+          const numBadge = document.createElement('span');
+          numBadge.className = 'custom-select-num';
+          numBadge.textContent = opt.dataset.orderNum;
+          const textSpan = document.createElement('span');
+          textSpan.className = 'custom-select-opt-text';
+          textSpan.textContent = opt.textContent;
+          numberedWrap.appendChild(numBadge);
+          numberedWrap.appendChild(textSpan);
+          item.appendChild(numberedWrap);
         } else {
           const textSpan = document.createElement('span');
           textSpan.textContent = opt.textContent;
@@ -7862,20 +8581,13 @@
       let match = opts.find(o => o.value === selectEl.value);
       if (!match && selectEl.selectedIndex >= 0) match = selectEl.options[selectEl.selectedIndex];
 
-      if (match && match.dataset.color) {
-        valueSpan.innerHTML = `<span class="custom-select-swatch" style="width:11px;height:11px;display:inline-block;margin-right:7px;background:${match.dataset.color};color:${match.dataset.color};border-radius:50%;vertical-align:middle;box-shadow:0 0 6px currentColor;"></span><span>${escapeHtml(match.textContent)}</span>`;
-      } else if (match && match.dataset.shape) {
-        valueSpan.textContent = match.textContent;
-      } else {
-        valueSpan.textContent = match ? match.textContent : (selectEl.value || '-- Pilih --');
-      }
-      valueSpan.title = match ? match.textContent : (selectEl.value || '');
-      trigger.title = valueSpan.title;
+      renderTriggerValue(match);
       trigger.disabled = selectEl.disabled;
 
       optionsList.querySelectorAll('.custom-select-option').forEach(item => {
         const isMatch = item.dataset.value === String(selectEl.value);
         item.classList.toggle('is-selected', isMatch);
+        item.setAttribute('aria-selected', isMatch ? 'true' : 'false');
         let check = item.querySelector('.custom-select-check');
         if (isMatch && !check) {
           const c = document.createElement('span');
@@ -7915,14 +8627,22 @@
 
     function openDropdown() {
       document.querySelectorAll('.custom-select-wrap.is-open').forEach(w => {
-        if (w !== wrap) w.classList.remove('is-open');
+        if (w !== wrap) {
+          w.classList.remove('is-open');
+          w.querySelector('.custom-select-trigger')?.setAttribute('aria-expanded', 'false');
+        }
       });
       syncState();
       wrap.classList.add('is-open');
+      trigger.setAttribute('aria-expanded', 'true');
+      setFocusedOption(selectEl.selectedIndex >= 0 ? selectEl.selectedIndex : 0);
     }
 
     function closeDropdown() {
       wrap.classList.remove('is-open');
+      trigger.setAttribute('aria-expanded', 'false');
+      optionsList.querySelectorAll('.custom-select-option.is-focused').forEach(it => it.classList.remove('is-focused'));
+      focusedIdx = -1;
     }
 
     function toggleDropdown() {
@@ -7936,6 +8656,45 @@
     trigger.addEventListener('click', e => {
       e.stopPropagation();
       toggleDropdown();
+    });
+
+    trigger.addEventListener('keydown', e => {
+      const isOpen = wrap.classList.contains('is-open');
+      const optCount = selectEl.options.length;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (!isOpen) openDropdown();
+        else setFocusedOption(focusedIdx + 1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!isOpen) openDropdown();
+        else setFocusedOption(focusedIdx - 1);
+      } else if (e.key === 'Home' && isOpen) {
+        e.preventDefault();
+        setFocusedOption(0);
+      } else if (e.key === 'End' && isOpen) {
+        e.preventDefault();
+        setFocusedOption(optCount - 1);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (!isOpen) {
+          openDropdown();
+        } else {
+          if (focusedIdx >= 0 && selectEl.options[focusedIdx]) {
+            const nextVal = selectEl.options[focusedIdx].value;
+            selectEl.value = nextVal;
+            syncState();
+            selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          closeDropdown();
+        }
+      } else if (e.key === 'Escape' && isOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeDropdown();
+      } else if (e.key === 'Tab' && isOpen) {
+        closeDropdown();
+      }
     });
 
     selectEl.addEventListener('change', () => {
@@ -7970,12 +8729,43 @@
 
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      document.querySelectorAll('.custom-select-wrap.is-open').forEach(w => w.classList.remove('is-open'));
+      const openSelects = document.querySelectorAll('.custom-select-wrap.is-open');
+      if (openSelects.length > 0) {
+        openSelects.forEach(w => {
+          w.classList.remove('is-open');
+          w.querySelector('.custom-select-trigger')?.setAttribute('aria-expanded', 'false');
+        });
+        return;
+      }
+      const toolsWrap = $('headerToolsWrap');
+      if (toolsWrap?.classList.contains('is-open')) {
+        toolsWrap.classList.remove('is-open');
+        $('btnToggleHeaderTools')?.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      const confirmOpen = $('modalConfirmDialog')?.style.display === 'flex';
+      const promptOpen = $('modalPromptDialog')?.style.display === 'flex';
+      if (!confirmOpen && !promptOpen) {
+        [
+          el.modalImportGemini,
+          el.modalBatchRender,
+          el.modalGDriveSettings,
+          $('modalGDriveConfig'),
+          el.modalCoverPreview,
+          el.modalStillPreview,
+          $('modalRenderConfirm'),
+        ].forEach(m => {
+          if (m && m.style.display === 'flex') m.style.display = 'none';
+        });
+      }
     }
   });
 
   function initAllCustomSelects() {
-    document.querySelectorAll('select.input, select').forEach(upgradeSelectToCustom);
+    document.querySelectorAll('select.input, select').forEach(sel => {
+      if (sel.getAttribute('aria-hidden') === 'true' || sel.style.display === 'none') return;
+      upgradeSelectToCustom(sel);
+    });
   }
 
   async function loadAppConfig() {
@@ -8005,8 +8795,9 @@
       showToast({ type: 'warn', title: 'Pilih Audio', message: 'Pilih file audio Voice Over terlebih dahulu pada dropdown.' });
       return;
     }
+    syncFormToVariant();
     const v = state.currentProduct?.variants?.[state.activeVariantKey];
-    const referenceScript = v?.voiceOverScript || el.inputReferenceScript?.value || '';
+    const referenceScript = el.inputReferenceScript?.value.trim() || v?.voiceOverScript || '';
 
     const origHtml = el.btnSmartProcessVO.innerHTML;
     el.btnSmartProcessVO.disabled = true;
@@ -8190,7 +8981,8 @@
   }
 
   el.btnOpenBatchModal?.addEventListener('click', async () => {
-    await loadProductsList();
+    await flushPendingAutoSave();
+    await loadProductsList({ preserveActive: true });
     renderBatchProductCheckboxes();
     if (el.batchQueueStatus) el.batchQueueStatus.style.display = 'none';
     if (el.modalBatchRender) el.modalBatchRender.style.display = 'flex';
@@ -8218,7 +9010,9 @@
           const st = await res.json();
           if (!st.isRendering) {
             clearInterval(checkInterval);
-            if (st.lastError || st.progress?.step === 'error' || st.step === 'error') {
+            if (st.cancelled || st.progress?.step === 'cancelled' || st.step === 'cancelled') {
+              reject(new Error('Render dibatalkan oleh pengguna'));
+            } else if (st.lastError || st.progress?.step === 'error' || st.step === 'error') {
               reject(new Error(st.lastError || st.progress?.step || st.error || 'Render gagal'));
             } else {
               resolve(st);
@@ -8253,7 +9047,7 @@
         const pid = selectedIds[i];
         const qLabel = quality === 'high' ? 'Tinggi' : (quality === 'eco' ? 'Hemat' : 'Standar');
         if (el.batchQueueStatus) {
-          el.batchQueueStatus.textContent = `⏳ Memproses (${i + 1}/${selectedIds.length}): Merender "${pid}" (${variantScope.toUpperCase()}, ${fps}fps, ${qLabel})...`;
+          el.batchQueueStatus.textContent = `Memproses (${i + 1}/${selectedIds.length}): Merender "${pid}" (${variantScope.toUpperCase()}, ${fps}fps, ${qLabel})...`;
         }
         appendLog(`[BATCH QUEUE] (${i + 1}/${selectedIds.length}) Memulai render '${pid}' (${fps}fps, ${qLabel})...`, true);
 
@@ -8283,7 +9077,7 @@
           if (Array.isArray(renderStatus?.lastOutputs) && renderStatus.lastOutputs.length > 0) {
             videosToUpload = [...renderStatus.lastOutputs];
           } else {
-            // Fallback cerdas: cari video yang sesuai dari state.videos
+            // Fallback cerdas: cari video yang sesuai dari state.videos (tanpa mengunggah video produk lain)
             const prod = (state.products || []).find(p => p.id === pid);
             const titlePrefix = (prod?.name || pid).toLowerCase().slice(0, 15);
             const matchingVids = (state.videos || []).filter(v =>
@@ -8296,8 +9090,6 @@
               } else {
                 videosToUpload = [matchingVids[0].name];
               }
-            } else if (state.videos?.[0]) {
-              videosToUpload = [state.videos[0].name];
             }
           }
 
@@ -8442,10 +9234,19 @@
       return `${m}:${s}`;
     }
 
+    function resolveActiveScrubberVideo() {
+      const v = state.currentProduct?.variants?.[state.activeVariantKey];
+      const clipSrc = v?.clips?.[targetClipIdx]?.src;
+      return clipSrc || el.selectProductVideo?.value || state.currentProduct?.videoSource || '';
+    }
+
     function syncScrubberSource() {
-      const vidName = el.selectProductVideo?.value || state.currentProduct?.videoSource || '';
+      const vidName = resolveActiveScrubberVideo();
       if (!vidName) {
-        video.src = '';
+        video.pause();
+        video.removeAttribute('src');
+        video.removeAttribute('data-loaded-src');
+        video.load();
         if (emptyMsg) {
           emptyMsg.style.display = 'flex';
           emptyMsg.textContent = 'Pilih file video produk mentah di panel atas.';
@@ -8454,10 +9255,14 @@
         range.value = '0';
         if (durEl) durEl.textContent = '/ 0:00.0';
         if (timeEl) timeEl.textContent = '0:00.0';
+        for (let i = 0; i < 4; i++) {
+          const m = $(`smClip${i}`);
+          if (m) m.style.display = 'none';
+        }
         return;
       }
 
-      const encodedUrl = `/public/${encodeURI(vidName)}`;
+      const encodedUrl = `/public/${encodePublicPath(vidName)}`;
       if (video.getAttribute('data-loaded-src') !== encodedUrl) {
         video.setAttribute('data-loaded-src', encodedUrl);
         video.src = encodedUrl;
@@ -8469,14 +9274,23 @@
     function updateScrubberMarkers() {
       const v = state.currentProduct?.variants?.[state.activeVariantKey];
       const clips = v?.clips || [];
+      const activeVid = resolveActiveScrubberVideo();
+      const fallbackMain = el.selectProductVideo?.value || state.currentProduct?.videoSource || '';
       const totalDur = video.duration || 0;
-      if (totalDur <= 0) return;
+      if (totalDur <= 0 || !activeVid) {
+        for (let i = 0; i < 4; i++) {
+          const m = $(`smClip${i}`);
+          if (m) m.style.display = 'none';
+        }
+        return;
+      }
 
       for (let i = 0; i < 4; i++) {
         const m = $(`smClip${i}`);
         if (!m) continue;
         const c = clips[i];
-        if (c && c.endSec > c.startSec) {
+        const cVid = c?.src || fallbackMain;
+        if (c && cVid === activeVid && c.endSec > c.startSec) {
           const leftPct = Math.max(0, Math.min(100, (c.startSec / totalDur) * 100));
           const widthPct = Math.max(0.5, Math.min(100 - leftPct, ((c.endSec - c.startSec) / totalDur) * 100));
           m.style.left = `${leftPct}%`;
@@ -8502,7 +9316,7 @@
     });
 
     video.addEventListener('play', () => {
-      if (playBtn) playBtn.innerHTML = '⏸️';
+      if (playBtn) playBtn.textContent = '||';
     });
 
     video.addEventListener('pause', () => {
@@ -8538,6 +9352,8 @@
       if (!b) return;
       targetClipIdx = parseInt(b.dataset.clip, 10);
       clipSeg.querySelectorAll('button').forEach(btn => btn.classList.toggle('active', btn === b));
+      syncScrubberSource();
+      updateScrubberMarkers();
     });
 
     btnSetStart?.addEventListener('click', () => {
@@ -8655,6 +9471,12 @@
 
     document.addEventListener('clipsUpdated', updateScrubberMarkers);
     document.addEventListener('productLoaded', updateScrubberMarkers);
+    document.addEventListener('change', e => {
+      if (e.target.matches('.clip-video-select')) {
+        syncScrubberSource();
+        updateScrubberMarkers();
+      }
+    });
 
     el.selectProductVideo?.addEventListener('change', syncScrubberSource);
     document.addEventListener('productLoaded', syncScrubberSource);
@@ -8798,9 +9620,11 @@
     const baseDur = item.durationSec || 0;
     const s = Math.max(0, parseFloat(item.startSec) || 0);
     const hasEnd = item.endSec !== '' && item.endSec !== null && item.endSec !== undefined && !isNaN(parseFloat(item.endSec));
-    const e = hasEnd ? Math.min(baseDur || parseFloat(item.endSec), parseFloat(item.endSec)) : baseDur;
-    if (e > s) return +(e - s).toFixed(1);
-    return baseDur;
+    if (hasEnd) {
+      const e = baseDur > 0 ? Math.min(baseDur, parseFloat(item.endSec)) : parseFloat(item.endSec);
+      return e > s ? +(e - s).toFixed(1) : 0.2;
+    }
+    return baseDur > s ? +(baseDur - s).toFixed(1) : baseDur;
   }
 
   function renderMergerQueue() {
@@ -8906,7 +9730,22 @@
   }
 
   async function deleteMergerFile(bucket, fileName) {
+    const ok = await showConfirmDialog({
+      title: 'Hapus Berkas Merger?',
+      message: `Hapus <strong>merger/${escapeHtml(bucket)}/${escapeHtml(fileName)}</strong> secara permanen?`,
+      subtext: 'Berkas yang dihapus tidak dapat dikembalikan.',
+      confirmText: 'Hapus Berkas',
+      cancelText: 'Batal',
+      isDanger: true,
+    });
+    if (!ok) return;
     try {
+      const player = $('mergerPreviewPlayer');
+      if (player && (player.getAttribute('src') || '').includes(encodeURIComponent(fileName))) {
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+      }
       const res = await fetch('/api/merger/file', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
@@ -9027,9 +9866,19 @@
       const field = inp.dataset.qField;
       if (isNaN(idx) || !mergerState.queue[idx]) return;
       mergerState.queue[idx][field] = inp.value;
-      const summaryEl = $('mergerQueueSummary');
+      const rowItem = inp.closest('.merger-queue-item');
+      const durPill = rowItem?.querySelector('.merger-clip-title-row .pill');
+      if (durPill) {
+        durPill.textContent = `${computeMergerClipEffectiveDur(mergerState.queue[idx])} dtk`;
+      }
+      const count = mergerState.queue.length;
       const totalDur = mergerState.queue.reduce((acc, c) => acc + computeMergerClipEffectiveDur(c), 0);
-      if (summaryEl) summaryEl.textContent = `${mergerState.queue.length} klip · ${totalDur.toFixed(1)} dtk`;
+      const summaryEl = $('mergerQueueSummary');
+      if (summaryEl) summaryEl.textContent = `${count} klip · ${totalDur.toFixed(1)} dtk`;
+      const runLabel = $('btnRunMergeVideosLabel');
+      if (runLabel && count >= 2) {
+        runLabel.textContent = `Gabungkan ${count} Video (${totalDur.toFixed(1)} dtk)`;
+      }
     });
 
     $('btnMergerClearQueue')?.addEventListener('click', () => {
@@ -9188,11 +10037,2530 @@
     });
   }
 
+  function initUiUxEnhancements() {
+    // 1. Header Utility Menu (Link GDrive & Bersihkan Temp)
+    const toolsWrap = $('headerToolsWrap');
+    const toolsBtn = $('btnToggleHeaderTools');
+    const toolsMenu = $('headerToolsMenu');
+    if (toolsWrap && toolsBtn && toolsMenu) {
+      const setToolsOpen = open => {
+        toolsWrap.classList.toggle('is-open', open);
+        toolsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+      toolsBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        setToolsOpen(!toolsWrap.classList.contains('is-open'));
+      });
+      toolsMenu.addEventListener('click', () => {
+        setToolsOpen(false);
+      });
+      document.addEventListener('click', e => {
+        if (!e.target.closest('#headerToolsWrap')) {
+          setToolsOpen(false);
+        }
+      });
+    }
+
+    // 2. Quick Upload Video & Voice Over Inline Triggers
+    const qVidBtn = $('btnQuickUploadVideo');
+    const qVidInp = $('quickVideoUploadInput');
+    if (qVidBtn && qVidInp) {
+      qVidBtn.addEventListener('click', () => qVidInp.click());
+      qVidInp.addEventListener('change', () => {
+        if (qVidInp.files && qVidInp.files[0]) {
+          handleFileUpload(qVidInp.files[0]);
+          qVidInp.value = '';
+        }
+      });
+    }
+
+    const qVoBtn = $('btnQuickUploadVO');
+    const qVoInp = $('quickAudioUploadInput');
+    if (qVoBtn && qVoInp) {
+      qVoBtn.addEventListener('click', () => qVoInp.click());
+      qVoInp.addEventListener('change', () => {
+        if (qVoInp.files && qVoInp.files[0]) {
+          handleFileUpload(qVoInp.files[0]);
+          qVoInp.value = '';
+        }
+      });
+    }
+
+    // 3. Storyboard Progressive Disclosure ("Opsi klip")
+    document.addEventListener('click', e => {
+      const advBtn = e.target.closest('.btn-clip-adv-toggle');
+      if (!advBtn) return;
+      const clipIdx = advBtn.dataset.clip;
+      const advRow = document.querySelector(`.storyboard-timing-advanced[data-clip="${clipIdx}"]`);
+      if (!advRow) return;
+      const willOpen = !advRow.classList.contains('is-open');
+      advRow.classList.toggle('is-open', willOpen);
+      advBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+
+    document.addEventListener('change', e => {
+      const target = e.target;
+      if (target.matches('.clip-video-select, .clip-fit-select, .clip-unmute-start, .clip-unmute-end, .clip-auto-duck')) {
+        const clipIdx = parseInt(target.dataset.clip, 10);
+        if (!isNaN(clipIdx)) syncClipAdvancedBadge(clipIdx);
+      }
+    });
+
+    document.addEventListener('input', e => {
+      const target = e.target;
+      if (target.matches('.clip-unmute-start, .clip-unmute-end')) {
+        const clipIdx = parseInt(target.dataset.clip, 10);
+        if (!isNaN(clipIdx)) syncClipAdvancedBadge(clipIdx);
+      }
+    });
+
+    // 4. Ctrl+S / Cmd+S Shortcut to Save Immediately
+    document.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        if (el.tabSubtitles?.classList.contains('active') && el.btnSaveSubtitles && !el.btnSaveSubtitles.disabled) {
+          el.btnSaveSubtitles.click();
+        } else if (state.studioSubMode === 'frame' && $('btnSaveFrameProject')) {
+          $('btnSaveFrameProject').click();
+        } else if (el.btnSaveProduct && !el.btnSaveProduct.disabled) {
+          el.btnSaveProduct.click();
+        }
+      }
+    });
+
+    // 5. Accessible Modal Focus Restoration & Tab Focus Trap
+    const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const modalOpeners = new WeakMap();
+
+    document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+      let wasOpen = backdrop.style.display === 'flex';
+      const obs = new MutationObserver(() => {
+        const isOpen = backdrop.style.display === 'flex';
+        if (isOpen && !wasOpen) {
+          wasOpen = true;
+          if (document.activeElement && document.activeElement !== document.body) {
+            modalOpeners.set(backdrop, document.activeElement);
+          }
+          setTimeout(() => {
+            if (backdrop.style.display !== 'flex') return;
+            if (backdrop.contains(document.activeElement)) return;
+            const dialog = backdrop.querySelector('.modal-dialog') || backdrop;
+            const first = Array.from(dialog.querySelectorAll(focusableSelector)).find(node => node.offsetParent !== null);
+            first?.focus();
+          }, 30);
+        } else if (!isOpen && wasOpen) {
+          wasOpen = false;
+          const opener = modalOpeners.get(backdrop);
+          if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
+            setTimeout(() => opener.focus(), 10);
+          }
+        }
+      });
+      obs.observe(backdrop, { attributes: true, attributeFilter: ['style'] });
+    });
+
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Tab') return;
+      const openBackdrops = Array.from(document.querySelectorAll('.modal-backdrop')).filter(m => m.style.display === 'flex');
+      if (openBackdrops.length === 0) return;
+      const topBackdrop = openBackdrops[openBackdrops.length - 1];
+      const dialog = topBackdrop.querySelector('.modal-dialog') || topBackdrop;
+      const focusables = Array.from(dialog.querySelectorAll(focusableSelector)).filter(node => node.offsetParent !== null);
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+  }
+
+  // =========================================================================
+  // STUDIO MODE 2: BINGKAI ESTETIK (TIKTOK / IG REPOST + HOOK + WATERMARK)
+  // =========================================================================
+  const FRAME_PRESET_META = {
+    satin_blush: { cls: 'preset-satin-blush', isDark: false, hookColor: '#3B2F2F', wmColor: '#FFFFFF', img: '/public/backgrounds/satin_blush.jpg' },
+    satin_ivory: { cls: 'preset-satin-ivory', isDark: false, hookColor: '#382E25', wmColor: '#FFFFFF', img: '/public/backgrounds/satin_ivory.jpg' },
+    linen_cream: { cls: 'preset-linen-cream', isDark: false, hookColor: '#332920', wmColor: '#5C4D3F', img: '/public/backgrounds/linen_cream.jpg' },
+    white_marble: { cls: 'preset-white-marble', isDark: false, hookColor: '#27272A', wmColor: '#52525B', img: '/public/backgrounds/white_marble.jpg' },
+    rose_mist: { cls: 'preset-rose-mist', isDark: false, hookColor: '#4A2B33', wmColor: '#FFFFFF', img: '' },
+    sage_silk: { cls: 'preset-sage-silk', isDark: false, hookColor: '#24332A', wmColor: '#FFFFFF', img: '' },
+    mocha_velvet: { cls: 'preset-mocha-velvet', isDark: true, hookColor: '#FAF5EF', wmColor: '#FFF8F0', img: '' },
+    midnight_silk: { cls: 'preset-midnight-silk', isDark: true, hookColor: '#F8FAFC', wmColor: '#F8FAFC', img: '' },
+  };
+
+  let frameAutoSaveTimer = null;
+  let isLoadingFrameForm = false;
+  let frameCustomHookColorActive = false;
+  let frameCustomBottomWmColorActive = false;
+  const frameBgLumaCache = new Map();
+
+  function isDarkHexColor(hex) {
+    const clean = String(hex || '').trim().replace('#', '');
+    if (clean.length !== 6) return false;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 145;
+  }
+
+  function sampleCustomBgZones(imgEl, cacheKey) {
+    if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return null;
+    if (frameBgLumaCache.has(cacheKey)) return frameBgLumaCache.get(cacheKey);
+    try {
+      const w = 32;
+      const h = 48;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(imgEl, 0, 0, w, h);
+      const avgLuma = (yStart, yEnd) => {
+        const data = ctx.getImageData(0, yStart, w, Math.max(1, yEnd - yStart)).data;
+        let sum = 0;
+        const count = data.length / 4;
+        for (let i = 0; i < data.length; i += 4) {
+          sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        }
+        return count > 0 ? sum / count : 200;
+      };
+      const topLuma = avgLuma(0, Math.round(h * 0.22));
+      const bottomLuma = avgLuma(Math.round(h * 0.78), h);
+      const result = {
+        topDark: topLuma < 148,
+        bottomDark: bottomLuma < 148,
+      };
+      frameBgLumaCache.set(cacheKey, result);
+      return result;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function resolveAutoFrameColors(v, presetInfo) {
+    if (v?.bgMode === 'blur_video') {
+      return { isDark: true, hookColor: '#FFFFFF', wmColor: '#FFFFFF', hookShadowDark: true, wmShadowDark: true };
+    }
+    if (v?.bgMode === 'custom_image' && v?.bgCustomSrc) {
+      const targetUrl = `/public/${encodePublicPath(v.bgCustomSrc)}`;
+      const sampled = frameBgLumaCache.get(targetUrl);
+      if (sampled) {
+        return {
+          isDark: sampled.topDark,
+          hookColor: sampled.topDark ? '#FFFFFF' : '#2B211E',
+          wmColor: sampled.bottomDark ? '#FFFFFF' : '#2B211E',
+          hookShadowDark: sampled.topDark,
+          wmShadowDark: sampled.bottomDark,
+        };
+      }
+      return { isDark: true, hookColor: '#FFFFFF', wmColor: '#FFFFFF', hookShadowDark: true, wmShadowDark: true };
+    }
+    if (v?.bgMode === 'custom_video') {
+      return { isDark: true, hookColor: '#FFFFFF', wmColor: '#FFFFFF', hookShadowDark: true, wmShadowDark: true };
+    }
+    return {
+      isDark: Boolean(presetInfo.isDark),
+      hookColor: presetInfo.hookColor || '#3B2F2F',
+      wmColor: presetInfo.wmColor || '#FFFFFF',
+      hookShadowDark: Boolean(presetInfo.isDark),
+      wmShadowDark: !isDarkHexColor(presetInfo.wmColor || '#FFFFFF'),
+    };
+  }
+
+  function setFrameSaveStatus(kind, text) {
+    const pill = $('frameSaveStatusPill');
+    if (!pill) return;
+    pill.dataset.state = kind;
+    pill.textContent = text;
+  }
+
+  function switchStudioSubMode(mode) {
+    const nextMode = mode === 'frame' ? 'frame' : 'storyboard';
+    state.studioSubMode = nextMode;
+    try { localStorage.setItem('studio.subMode', nextMode); } catch (_) { }
+    if (el.tabStudio) {
+      el.tabStudio.dataset.submode = nextMode;
+    }
+    document.body.dataset.studioSubmode = nextMode;
+
+    $('studioSubModeBar')?.querySelectorAll('.studio-submode-btn').forEach(btn => {
+      const active = btn.dataset.studioMode === nextMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    const sbLeft = $('studioLeftStoryboard');
+    const frLeft = $('studioLeftFrame');
+    if (sbLeft) sbLeft.style.display = nextMode === 'storyboard' ? 'flex' : 'none';
+    if (frLeft) frLeft.style.display = nextMode === 'frame' ? 'flex' : 'none';
+
+    if (nextMode === 'frame') {
+      // Pastikan pane 'live' aktif agar #frameLivePreview selalu tampil utuh
+      const liveBtn = $('playerModeSeg')?.querySelector('button[data-mode="live"]');
+      if (liveBtn && !liveBtn.classList.contains('active')) {
+        liveBtn.click();
+      }
+    }
+
+    const sbLive = $('livePreview');
+    const frLive = $('frameLivePreview');
+    if (sbLive) sbLive.style.display = nextMode === 'storyboard' ? '' : 'none';
+    if (frLive) frLive.style.display = nextMode === 'frame' ? 'flex' : 'none';
+
+    // Sembunyikan panel dropzone duplikat saat mode Video Bingkai agar tampilan kanan tetap ringkas
+    const directUploadPanel = $('panelDirectUpload');
+    if (directUploadPanel) {
+      directUploadPanel.style.display = nextMode === 'frame' ? 'none' : '';
+    }
+
+    const liveVid = $('frameLiveVideo');
+    const liveBgVid = $('frameLiveBgVideo');
+    if (nextMode === 'frame') {
+      renderFrameLiveStage();
+      if (liveVid && liveVid.getAttribute('src')) {
+        liveVid.play().catch(() => { });
+      }
+      if (liveBgVid && liveBgVid.style.display !== 'none' && liveBgVid.getAttribute('src')) {
+        liveBgVid.play().catch(() => { });
+      }
+    } else {
+      if (liveVid) liveVid.pause();
+      if (liveBgVid) liveBgVid.pause();
+    }
+  }
+
+  function syncSelectUi(sel) {
+    if (sel && typeof sel._syncCustomSelect === 'function') {
+      sel._syncCustomSelect();
+    }
+  }
+
+  async function loadFrameAssets(frameProjectId) {
+    try {
+      const pid = frameProjectId ?? state.activeFrameProjectId ?? '';
+      const res = await fetch(`/api/assets?frameProjectId=${encodeURIComponent(pid)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      state.frameAssets = {
+        videos: Array.isArray(data.videos) ? data.videos : [],
+        images: Array.isArray(data.images) ? data.images : [],
+        bgms: Array.isArray(data.bgms) ? data.bgms : [],
+      };
+    } catch (_) { }
+  }
+
+  function populateFrameAssetSelectors() {
+    const selVid = $('selectFrameVideo');
+    const selBg = $('selectFrameCustomBg');
+    const selBgm = $('selectFrameBgmTrack');
+    // Gunakan HANYA state.frameAssets milik proyek bingkai aktif, jangan pernah mencampur state.assets dari Mode 1!
+    const videos = state.frameAssets?.videos || [];
+    const images = state.frameAssets?.images || [];
+    const bgms = state.frameAssets?.bgms || [];
+
+    if (selVid) {
+      selVid.innerHTML = videos.length > 0
+        ? '<option value="">(Pilih video proyek ini)</option>'
+        : '<option value="">(Belum ada video, tempel link atau upload MP4)</option>';
+      videos.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        const durTxt = v.durationSec ? ` (${v.durationSec}s)` : '';
+        opt.textContent = `${v.displayName || v.name}${durTxt}`;
+        selVid.appendChild(opt);
+      });
+      const targetVid = state.currentFrameProject?.variants?.[state.activeFrameVariantKey]?.videoSrc
+        || state.currentFrameProject?.videoSource
+        || '';
+      selVid.value = (targetVid && hasSelectOption(selVid, targetVid)) ? targetVid : '';
+      syncSelectUi(selVid);
+    }
+
+    if (selBg) {
+      selBg.innerHTML = '<option value="">Pilih foto (.jpg/.png/.webp) atau video (.mp4)...</option>';
+      images.forEach(img => {
+        const opt = document.createElement('option');
+        opt.value = img.name;
+        opt.textContent = `Foto · ${img.displayName || img.name}`;
+        selBg.appendChild(opt);
+      });
+      videos.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        opt.textContent = `Video · ${v.displayName || v.name}`;
+        selBg.appendChild(opt);
+      });
+      const targetBg = state.currentFrameProject?.variants?.[state.activeFrameVariantKey]?.bgCustomSrc || '';
+      selBg.value = (targetBg && hasSelectOption(selBg, targetBg)) ? targetBg : '';
+      syncSelectUi(selBg);
+      renderFrameCustomBgGallery(selBg.value);
+    }
+
+    if (selBgm) {
+      selBgm.innerHTML = '<option value="">(Tanpa BGM)</option>';
+      bgms.forEach(b => {
+        const opt = document.createElement('option');
+        opt.value = b.name;
+        opt.textContent = b.displayName || b.name;
+        selBgm.appendChild(opt);
+      });
+      const targetBgm = state.currentFrameProject?.variants?.[state.activeFrameVariantKey]?.bgmTrack || '';
+      selBgm.value = (targetBgm && hasSelectOption(selBgm, targetBgm)) ? targetBgm : '';
+      syncSelectUi(selBgm);
+    }
+  }
+
+  function renderFrameCustomBgGallery(selectedRel = '') {
+    const gallery = $('frameCustomBgGallery');
+    if (!gallery) return;
+    const images = state.frameAssets?.images || [];
+    const videos = state.frameAssets?.videos || [];
+    const activeVal = selectedRel || $('selectFrameCustomBg')?.value || '';
+
+    gallery.innerHTML = '';
+
+    // Tile 1: Tombol + Upload Foto Sendiri
+    const uploadBtn = document.createElement('button');
+    uploadBtn.type = 'button';
+    uploadBtn.className = 'frame-bg-upload-tile';
+    uploadBtn.id = 'btnFrameUploadBgTile';
+    uploadBtn.title = 'Unggah foto atau video latar baru';
+    uploadBtn.innerHTML = `
+      <svg class="ic" style="width: 18px; height: 18px;" aria-hidden="true"><use href="#i-upload"></use></svg>
+      <span>Upload Foto</span>
+    `;
+    uploadBtn.addEventListener('click', () => $('frameBgUploadInput')?.click());
+    gallery.appendChild(uploadBtn);
+
+    // Tile Foto
+    images.forEach(img => {
+      const card = document.createElement('div');
+      card.setAttribute('role', 'option');
+      card.setAttribute('tabindex', '0');
+      card.setAttribute('aria-selected', img.name === activeVal ? 'true' : 'false');
+      card.className = `frame-bg-gallery-item${img.name === activeVal ? ' active' : ''}`;
+      card.dataset.bgsrc = img.name;
+      card.title = img.displayName || img.name;
+      const url = `/public/${encodePublicPath(img.name)}`;
+      card.innerHTML = `
+        <img src="${escapeHtml(url)}" alt="${escapeHtml(img.displayName || img.name)}" loading="lazy">
+        <button type="button" class="frame-bg-gallery-del" data-delbg="${escapeHtml(img.name)}" title="Hapus foto latar ini" aria-label="Hapus ${escapeHtml(img.displayName || img.name)}">&times;</button>
+        <span class="frame-bg-gallery-check" aria-hidden="true">✓</span>
+      `;
+      gallery.appendChild(card);
+    });
+
+    // Tile Video (jika ingin pakai video sebagai background)
+    videos.forEach(v => {
+      const card = document.createElement('div');
+      card.setAttribute('role', 'option');
+      card.setAttribute('tabindex', '0');
+      card.setAttribute('aria-selected', v.name === activeVal ? 'true' : 'false');
+      card.className = `frame-bg-gallery-item${v.name === activeVal ? ' active' : ''}`;
+      card.dataset.bgsrc = v.name;
+      card.title = `Video: ${v.displayName || v.name}`;
+      const url = `/public/${encodePublicPath(v.name)}`;
+      const canDeleteBgVid = String(v.name || '').startsWith('frame-backgrounds/');
+      card.innerHTML = `
+        <video src="${escapeHtml(url)}#t=0.5" muted playsinline preload="metadata"></video>
+        ${canDeleteBgVid ? `<button type="button" class="frame-bg-gallery-del" data-delbg="${escapeHtml(v.name)}" title="Hapus video latar ini" aria-label="Hapus ${escapeHtml(v.displayName || v.name)}">&times;</button>` : ''}
+        <span class="frame-bg-gallery-badge">Video</span>
+        <span class="frame-bg-gallery-check" aria-hidden="true">✓</span>
+      `;
+      gallery.appendChild(card);
+    });
+  }
+
+  function syncFrameHookStyleChips(activeStyle = '') {
+    const val = activeStyle || $('selectFrameHookFont')?.value || 'serif_editorial';
+    $('frameHookStyleGrid')?.querySelectorAll('.frame-hook-style-chip').forEach(btn => {
+      const isAct = btn.dataset.hstyle === val;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+  }
+
+  async function loadFrameProjectsList({ preserveActive = false } = {}) {
+    try {
+      const res = await fetch('/api/frame-projects');
+      if (!res.ok) return;
+      const list = await res.json();
+      state.frameProjects = Array.isArray(list) ? list : [];
+
+      const sel = $('selectFrameProject');
+      if (sel) {
+        sel.innerHTML = '';
+        state.frameProjects.forEach((p, idx) => {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          opt.dataset.orderNum = String(idx + 1).padStart(2, '0');
+          opt.textContent = p.name || p.id;
+          sel.appendChild(opt);
+        });
+      }
+
+      if (state.frameProjects.length > 0) {
+        const wantedId = (preserveActive && state.activeFrameProjectId && state.frameProjects.some(p => p.id === state.activeFrameProjectId))
+          ? state.activeFrameProjectId
+          : state.frameProjects[state.frameProjects.length - 1].id;
+        if (sel) {
+          sel.value = wantedId;
+          syncSelectUi(sel);
+        }
+        if (!preserveActive || !state.currentFrameProject || state.activeFrameProjectId !== wantedId) {
+          await selectFrameProjectById(wantedId);
+        }
+      }
+    } catch (err) {
+      console.warn('[FRAME STUDIO] Gagal memuat proyek:', err);
+    }
+  }
+
+  async function selectFrameProjectById(id) {
+    if (!id) return;
+    if (frameAutoSaveTimer) {
+      clearTimeout(frameAutoSaveTimer);
+      frameAutoSaveTimer = null;
+    }
+    const banner = $('frameDownloadBanner');
+    if (banner) banner.style.display = 'none';
+    if ($('frameResultCard')) $('frameResultCard').style.display = 'none';
+
+    try {
+      const res = await fetch(`/api/frame-projects/${encodeURIComponent(id)}`);
+      if (!res.ok) throw new Error('Proyek bingkai tidak ditemukan');
+      const proj = await res.json();
+      state.activeFrameProjectId = proj.id;
+      state.currentFrameProject = proj;
+      if (!proj.variants?.v1) proj.variants = { v1: {}, v2: {} };
+      if (!proj.variants.v2) proj.variants.v2 = JSON.parse(JSON.stringify(proj.variants.v1));
+
+      // Muat daftar video khusus milik proyek bingkai ini saja
+      await loadFrameAssets(proj.id);
+
+      // Bersihkan referensi video lama dari Mode 1 (products/...) bila sempat tersimpan sebelumnya
+      if (String(proj.videoSource || '').startsWith('products/')) {
+        proj.videoSource = '';
+      }
+      ['v1', 'v2'].forEach(vk => {
+        if (proj.variants[vk] && String(proj.variants[vk].videoSrc || '').startsWith('products/')) {
+          proj.variants[vk].videoSrc = '';
+        }
+      });
+
+      const sel = $('selectFrameProject');
+      if (sel && hasSelectOption(sel, proj.id)) {
+        sel.value = proj.id;
+        syncSelectUi(sel);
+      }
+      populateFrameFormFromState();
+      setFrameSaveStatus('saved', 'Tersimpan otomatis');
+    } catch (err) {
+      showToast({ type: 'error', title: 'Gagal Memuat Proyek Bingkai', message: err.message });
+    }
+  }
+
+  function setFrameVideoInputVisible(visible) {
+    const wrap = $('frameVideoInputWrap');
+    const seg = $('frameVideoSourceSeg');
+    if (wrap) wrap.style.display = visible ? '' : 'none';
+    if (seg) seg.style.display = visible ? '' : 'none';
+  }
+
+  function syncFrameProductImagePreview(url) {
+    const wrap = $('frameProductImagePreview');
+    const img = $('frameProductImagePreviewImg');
+    if (!wrap || !img) return;
+    const clean = String(url || '').trim();
+    if (/^https?:\/\//i.test(clean)) {
+      if (img.getAttribute('src') !== clean) img.src = clean;
+      wrap.style.display = 'block';
+    } else {
+      img.removeAttribute('src');
+      wrap.style.display = 'none';
+    }
+  }
+
+  const FRAME_AUTO_AI_KEY = 'studio.frameAutoAi2x';
+  const FRAME_AUTO_ENHANCE_MODE_KEY = 'studio.frameAutoEnhanceMode';
+  const FRAME_AUTO_DRIVE_KEY = 'studio.frameAutoUploadDrive';
+  const FRAME_DEFAULT_STYLE_KEY = 'studio.frameDefaultStyleV1';
+  const FRAME_DEFAULT_STYLE_FIELDS = [
+    'bgMode', 'bgPreset', 'bgCustomSrc', 'bgDimOpacity',
+    'hookFont', 'hookColor', 'hookSize', 'hookAnimation',
+    'frameWidthPct', 'frameAspect', 'frameRadius', 'frameBorder', 'frameShadow', 'frameOffsetY',
+    'bottomWatermark', 'bottomWatermarkSize', 'bottomWatermarkColor', 'centerWatermark', 'centerWatermarkOpacity',
+    'audioMode', 'videoVolume', 'bgmTrack',
+  ];
+
+  function loadFrameDefaultStyle() {
+    try {
+      const raw = localStorage.getItem(FRAME_DEFAULT_STYLE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const style = parsed?.style && typeof parsed.style === 'object' ? parsed.style : null;
+      return style ? { style, savedAt: parsed.savedAt || '' } : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function applyDefaultStyleToVariant(targetVariant) {
+    if (!targetVariant || typeof targetVariant !== 'object') return false;
+    const saved = loadFrameDefaultStyle();
+    if (!saved?.style) return false;
+    FRAME_DEFAULT_STYLE_FIELDS.forEach(key => {
+      if (Object.prototype.hasOwnProperty.call(saved.style, key)) {
+        targetVariant[key] = saved.style[key];
+      }
+    });
+    if (
+      (targetVariant.bgMode === 'custom_image' || targetVariant.bgMode === 'custom_video') &&
+      Array.isArray(state.frameAssets?.bgs) &&
+      state.frameAssets.bgs.length > 0 &&
+      !state.frameAssets.bgs.some(b => b.name === targetVariant.bgCustomSrc)
+    ) {
+      targetVariant.bgMode = 'preset';
+      targetVariant.bgCustomSrc = '';
+    }
+    return true;
+  }
+
+  function syncFrameDefaultStyleUI() {
+    const metaEl = $('lblFrameDefaultStyleMeta');
+    const applyBtn = $('btnFrameApplyDefaultStyle');
+    const saved = loadFrameDefaultStyle();
+    if (!saved?.style) {
+      if (metaEl) metaEl.textContent = 'Belum disimpan';
+      if (applyBtn) applyBtn.style.display = 'none';
+      return;
+    }
+    const presetLabels = {
+      satin_blush: 'Blush',
+      satin_ivory: 'Ivory',
+      linen_cream: 'Linen',
+      white_marble: 'Marmer',
+      rose_mist: 'Rose',
+      sage_silk: 'Sage',
+      mocha_velvet: 'Mocha',
+      midnight_silk: 'Hitam',
+    };
+    const s = saved.style;
+    const bgLabel = s.bgMode === 'blur_video'
+      ? 'Blur Video'
+      : (s.bgMode === 'custom_image' || s.bgMode === 'custom_video')
+        ? 'Foto Sendiri'
+        : (presetLabels[s.bgPreset] || s.bgPreset || 'Preset');
+    const wmLabel = s.bottomWatermark ? ` · ${s.bottomWatermark}` : '';
+    if (metaEl) metaEl.textContent = `Tersimpan: ${bgLabel}${wmLabel}`;
+    if (applyBtn) applyBtn.style.display = 'inline-flex';
+  }
+
+  function syncFramePublishDot() {
+    const dot = $('framePublishReadyDot');
+    if (!dot) return;
+    const hasLink = Boolean(
+      ($('inputFrameAffiliateUrl')?.value || '').trim() ||
+      ($('inputFrameAffiliateUrl2')?.value || '').trim() ||
+      ($('inputFrameSecondaryUrl')?.value || '').trim() ||
+      ($('inputFrameSecondaryUrl2')?.value || '').trim()
+    );
+    const hasCap = Boolean(($('inputFrameCaption')?.value || '').trim());
+    dot.classList.toggle('is-ready', hasLink || hasCap);
+    dot.title = hasLink && hasCap
+      ? 'Link affiliate & caption sudah terisi'
+      : hasLink
+        ? 'Link affiliate sudah terisi'
+        : hasCap
+          ? 'Caption sudah terisi'
+          : 'Belum ada link atau caption';
+  }
+
+  function updateFrameVideoDurationBadge(videoRel) {
+    const badge = $('frameVideoDurBadge');
+    const card = $('frameActiveVideoCard');
+    const nameEl = $('frameActiveVideoName');
+    if (!videoRel) {
+      if (card) card.style.display = 'none';
+      if (badge) badge.textContent = 'Belum dipilih';
+      setFrameVideoInputVisible(true);
+      return;
+    }
+    const found = (state.frameAssets?.videos || []).find(v => v.name === videoRel);
+    const cleanName = String(videoRel).split('/').pop() || videoRel;
+    if (nameEl) {
+      nameEl.textContent = cleanName;
+      nameEl.title = cleanName;
+    }
+    if (badge) badge.textContent = found?.durationSec ? `${found.durationSec}s` : 'Aktif';
+    if (card) card.style.display = 'flex';
+    setFrameVideoInputVisible(false);
+  }
+
+  function syncFrameHookColorButtons() {
+    const curVal = ($('inputFrameHookColor')?.value || '').toUpperCase();
+    document.querySelectorAll('.frame-color-quick:not(.frame-wm-color-quick) [data-hcolor]').forEach(btn => {
+      const target = (btn.dataset.hcolor || '').toUpperCase();
+      if (target === 'AUTO') {
+        btn.classList.toggle('active', !frameCustomHookColorActive);
+      } else {
+        btn.classList.toggle('active', frameCustomHookColorActive && curVal === target);
+      }
+    });
+  }
+
+  function syncFrameWmColorButtons() {
+    const curVal = ($('inputFrameBottomWmColor')?.value || '').toUpperCase();
+    document.querySelectorAll('.frame-wm-color-quick [data-wcolor]').forEach(btn => {
+      const target = (btn.dataset.wcolor || '').toUpperCase();
+      if (target === 'AUTO') {
+        btn.classList.toggle('active', !frameCustomBottomWmColorActive);
+      } else {
+        btn.classList.toggle('active', frameCustomBottomWmColorActive && curVal === target);
+      }
+    });
+  }
+
+  function populateFrameFormFromState() {
+    const proj = state.currentFrameProject;
+    if (!proj) return;
+    const resCard = $('frameResultCard');
+    if (resCard && resCard.dataset.projectId && resCard.dataset.projectId !== proj.id) {
+      resCard.style.display = 'none';
+    }
+    isLoadingFrameForm = true;
+    try {
+      const vk = state.activeFrameVariantKey || 'v1';
+      const v = proj.variants?.[vk] || proj.variants?.v1 || {};
+      const presetKey = v.bgPreset || 'satin_blush';
+      const presetInfo = FRAME_PRESET_META[presetKey] || FRAME_PRESET_META.satin_blush;
+
+      const bc = $('activeFrameBreadcrumb');
+      if (bc) bc.textContent = `products-frame/${proj.id}.json · ${vk.toUpperCase()}`;
+
+      if ($('inputFrameProjectName')) $('inputFrameProjectName').value = proj.name || '';
+      if ($('inputFrameOutputName')) $('inputFrameOutputName').value = proj.customOutputName || '';
+      if ($('inputFrameSocialUrl')) $('inputFrameSocialUrl').value = proj.socialUrl || '';
+      const splitPair = (raw, fallback2 = '') => {
+        const parts = String(raw || '')
+          .split(/\r?\n|\|/)
+          .map(u => u.trim())
+          .filter(Boolean);
+        return [parts[0] || '', parts[1] || String(fallback2 || '').trim()];
+      };
+      const [sp1, sp2] = splitPair(proj.affiliateUrl, proj.affiliateUrl2);
+      const [tp1, tp2] = splitPair(proj.secondaryAffiliateUrl, proj.secondaryAffiliateUrl2);
+      if ($('inputFrameAffiliateUrl')) $('inputFrameAffiliateUrl').value = sp1;
+      if ($('inputFrameAffiliateUrl2')) $('inputFrameAffiliateUrl2').value = sp2;
+      if ($('inputFrameSecondaryUrl')) $('inputFrameSecondaryUrl').value = tp1;
+      if ($('inputFrameSecondaryUrl2')) $('inputFrameSecondaryUrl2').value = tp2;
+      if ($('inputFrameCategory')) $('inputFrameCategory').value = proj.productCategory || '';
+      if ($('inputFramePrice')) $('inputFramePrice').value = proj.productPrice || '';
+      if ($('inputFrameImageUrl')) $('inputFrameImageUrl').value = proj.productImageUrl || '';
+      syncFrameProductImagePreview(proj.productImageUrl || '');
+
+      populateFrameAssetSelectors();
+
+      const vidSrc = v.videoSrc || proj.videoSource || '';
+      if ($('selectFrameVideo')) {
+        $('selectFrameVideo').value = hasSelectOption($('selectFrameVideo'), vidSrc) ? vidSrc : '';
+        syncSelectUi($('selectFrameVideo'));
+      }
+      updateFrameVideoDurationBadge(vidSrc);
+
+      if ($('inputFrameStartSec')) $('inputFrameStartSec').value = Number(v.startSec) || 0;
+      if ($('inputFrameEndSec')) $('inputFrameEndSec').value = Number(v.endSec) || 12;
+
+      // Variant tabs
+      $('frameVariantSeg')?.querySelectorAll('button[data-fvar]').forEach(btn => {
+        const active = btn.dataset.fvar === vk;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      const varBadge = $('frameActiveVarBadge');
+      const varText = $('frameActiveVarText');
+      if (varBadge) varBadge.className = `variant-concept-pill ${vk}`;
+      if (varText) varText.textContent = vk === 'v1' ? 'Variasi 1 · Hook & Background Utama' : 'Variasi 2 · Alternatif Uji Hook / Latar';
+      if ($('lblFrameCopyVariant')) $('lblFrameCopyVariant').textContent = vk === 'v1' ? 'Salin V1 ke V2' : 'Salin V2 ke V1';
+      if ($('frameLiveVarPill')) {
+        $('frameLiveVarPill').textContent = vk === 'v2' ? 'Pratinjau Langsung (Variasi 2)' : 'Pratinjau Langsung';
+      }
+
+      // Hook
+      if ($('inputFrameHookText')) $('inputFrameHookText').value = v.hookText ?? '';
+      if ($('selectFrameHookFont')) {
+        $('selectFrameHookFont').value = v.hookFont || 'serif_editorial';
+        syncSelectUi($('selectFrameHookFont'));
+        syncFrameHookStyleChips(v.hookFont || 'serif_editorial');
+      }
+      if ($('selectFrameHookAnim')) {
+        $('selectFrameHookAnim').value = v.hookAnimation || 'soft_float';
+        syncSelectUi($('selectFrameHookAnim'));
+      }
+      const hSize = Number(v.hookSize) || 58;
+      if ($('inputFrameHookSize')) $('inputFrameHookSize').value = String(hSize);
+      if ($('lblFrameHookSize')) $('lblFrameHookSize').textContent = `${hSize}px`;
+
+      frameCustomHookColorActive = Boolean(v.hookColor && v.hookColor.trim());
+      if ($('inputFrameHookColor')) {
+        $('inputFrameHookColor').value = frameCustomHookColorActive ? v.hookColor : presetInfo.hookColor;
+      }
+      syncFrameHookColorButtons();
+
+      // Background
+      const uiBgMode = (v.bgMode === 'custom_image' || v.bgMode === 'custom_video') ? 'custom' : (v.bgMode || 'preset');
+      $('frameBgModeSeg')?.querySelectorAll('button[data-bgmode]').forEach(b => {
+        b.classList.toggle('active', b.dataset.bgmode === uiBgMode);
+      });
+      if ($('frameBgPresetGrid')) {
+        $('frameBgPresetGrid').style.display = uiBgMode === 'preset' ? 'grid' : 'none';
+        $('frameBgPresetGrid').querySelectorAll('.frame-bg-card').forEach(card => {
+          card.classList.toggle('active', card.dataset.preset === presetKey);
+        });
+      }
+      if ($('frameCustomBgBox')) {
+        $('frameCustomBgBox').style.display = uiBgMode === 'custom' ? 'block' : 'none';
+      }
+      if ($('selectFrameCustomBg') && v.bgCustomSrc && hasSelectOption($('selectFrameCustomBg'), v.bgCustomSrc)) {
+        $('selectFrameCustomBg').value = v.bgCustomSrc;
+        syncSelectUi($('selectFrameCustomBg'));
+      }
+      renderFrameCustomBgGallery(v.bgCustomSrc || '');
+      const dimPct = Math.round((Number(v.bgDimOpacity) || 0) * 100);
+      if ($('inputFrameBgDim')) $('inputFrameBgDim').value = String(dimPct);
+      if ($('lblFrameBgDim')) $('lblFrameBgDim').textContent = `${dimPct}%`;
+
+      // Bingkai
+      const wPct = Number(v.frameWidthPct) || 85;
+      if ($('inputFrameWidthPct')) $('inputFrameWidthPct').value = String(wPct);
+      if ($('lblFrameWidthPct')) $('lblFrameWidthPct').textContent = `${wPct}%`;
+
+      if ($('selectFrameAspect')) {
+        $('selectFrameAspect').value = v.frameAspect || '9_16';
+        syncSelectUi($('selectFrameAspect'));
+      }
+      if ($('selectFrameRadius')) {
+        $('selectFrameRadius').value = String(Number(v.frameRadius) || 0);
+        syncSelectUi($('selectFrameRadius'));
+      }
+      if ($('selectFrameBorder')) {
+        $('selectFrameBorder').value = v.frameBorder || 'none';
+        syncSelectUi($('selectFrameBorder'));
+      }
+      if ($('selectFrameShadow')) {
+        $('selectFrameShadow').value = v.frameShadow || 'soft';
+        syncSelectUi($('selectFrameShadow'));
+      }
+      const offY = Number(v.frameOffsetY ?? 24);
+      if ($('inputFrameOffsetY')) $('inputFrameOffsetY').value = String(offY);
+      if ($('lblFrameOffsetY')) $('lblFrameOffsetY').textContent = `${offY >= 0 ? '+' : ''}${offY}px`;
+
+      // Watermark
+      if ($('inputFrameBottomWm')) $('inputFrameBottomWm').value = v.bottomWatermark ?? '';
+      const wmSize = Number(v.bottomWatermarkSize) || 29;
+      if ($('inputFrameWmSize')) $('inputFrameWmSize').value = String(wmSize);
+      if ($('lblFrameWmSize')) $('lblFrameWmSize').textContent = `${wmSize}px`;
+      frameCustomBottomWmColorActive = Boolean(v.bottomWatermarkColor && v.bottomWatermarkColor.trim());
+      if ($('inputFrameBottomWmColor')) {
+        $('inputFrameBottomWmColor').value = frameCustomBottomWmColorActive ? v.bottomWatermarkColor : presetInfo.wmColor;
+      }
+      syncFrameWmColorButtons();
+      const hasCenterWm = Boolean((v.centerWatermark ?? '').trim()) && Number(v.centerWatermarkOpacity ?? 0.22) > 0;
+      if ($('chkFrameAntiRepost')) $('chkFrameAntiRepost').checked = hasCenterWm;
+      if ($('inputFrameCenterWm')) {
+        $('inputFrameCenterWm').value = (v.centerWatermark && v.centerWatermark !== v.bottomWatermark) ? v.centerWatermark : '';
+      }
+      const cwmPct = Math.round((Number(v.centerWatermarkOpacity ?? 0.22)) * 100);
+      if ($('inputFrameCenterWmOpacity')) $('inputFrameCenterWmOpacity').value = String(cwmPct);
+      if ($('lblFrameCenterWmOpacity')) $('lblFrameCenterWmOpacity').textContent = `${cwmPct}%`;
+
+      // Audio & Caption
+      if ($('selectFrameAudioMode')) {
+        $('selectFrameAudioMode').value = v.audioMode || 'original';
+        syncSelectUi($('selectFrameAudioMode'));
+      }
+      const vVolPct = Math.round((Number(v.videoVolume ?? 1)) * 100);
+      if ($('inputFrameVideoVol')) $('inputFrameVideoVol').value = String(vVolPct);
+      if ($('lblFrameVideoVol')) $('lblFrameVideoVol').textContent = `${vVolPct}%`;
+
+      if ($('selectFrameBgmTrack')) {
+        $('selectFrameBgmTrack').value = (v.bgmTrack && hasSelectOption($('selectFrameBgmTrack'), v.bgmTrack)) ? v.bgmTrack : '';
+        syncSelectUi($('selectFrameBgmTrack'));
+      }
+      if ($('inputFrameCaption')) $('inputFrameCaption').value = v.tiktokCaption || '';
+
+      syncFramePublishDot();
+      renderFrameLiveStage();
+    } finally {
+      isLoadingFrameForm = false;
+    }
+  }
+
+  function syncFormToFrameVariant() {
+    if (isLoadingFrameForm || !state.currentFrameProject) return;
+    const proj = state.currentFrameProject;
+    proj.studioMode = 'frame';
+    proj.name = $('inputFrameProjectName')?.value.trim() || proj.name || 'Bingkai Estetik';
+    proj.customOutputName = $('inputFrameOutputName')?.value.trim() || '';
+    proj.socialUrl = $('inputFrameSocialUrl')?.value.trim() || '';
+    const sp1Val = $('inputFrameAffiliateUrl')?.value.trim() || '';
+    const sp2Val = $('inputFrameAffiliateUrl2')?.value.trim() || '';
+    const tp1Val = $('inputFrameSecondaryUrl')?.value.trim() || '';
+    const tp2Val = $('inputFrameSecondaryUrl2')?.value.trim() || '';
+    proj.affiliateUrl = [sp1Val, sp2Val].filter(Boolean).join('\n');
+    proj.affiliateUrl2 = sp2Val;
+    proj.secondaryAffiliateUrl = [tp1Val, tp2Val].filter(Boolean).join('\n');
+    proj.secondaryAffiliateUrl2 = tp2Val;
+    proj.productCategory = $('inputFrameCategory')?.value.trim() || '';
+    proj.productPrice = $('inputFramePrice')?.value.trim() || '';
+    proj.productImageUrl = $('inputFrameImageUrl')?.value.trim() || '';
+    syncFrameProductImagePreview(proj.productImageUrl);
+    syncFramePublishDot();
+
+    const vk = 'v1';
+    if (!proj.variants) proj.variants = { v1: {} };
+    if (!proj.variants[vk]) proj.variants[vk] = {};
+    if (proj.variants.v2) delete proj.variants.v2;
+    const v = proj.variants[vk];
+
+    const selectedVid = $('selectFrameVideo')?.value || '';
+    v.videoSrc = selectedVid;
+    proj.videoSource = selectedVid;
+
+    v.startSec = Math.max(0, parseFloat($('inputFrameStartSec')?.value) || 0);
+    v.endSec = Math.max(v.startSec + 0.5, parseFloat($('inputFrameEndSec')?.value) || 12);
+
+    v.hookText = $('inputFrameHookText')?.value ?? '';
+    v.hookFont = $('selectFrameHookFont')?.value || 'serif_editorial';
+    v.hookAnimation = $('selectFrameHookAnim')?.value || v.hookAnimation || 'soft_float';
+    v.hookSize = parseInt($('inputFrameHookSize')?.value || String(v.hookSize || 58), 10);
+    v.hookColor = frameCustomHookColorActive ? ($('inputFrameHookColor')?.value || '') : '';
+
+    const activeBgBtn = $('frameBgModeSeg')?.querySelector('button.active');
+    const uiBgMode = activeBgBtn?.dataset.bgmode || 'preset';
+    const activePresetCard = $('frameBgPresetGrid')?.querySelector('.frame-bg-card.active');
+    v.bgPreset = activePresetCard?.dataset.preset || v.bgPreset || 'satin_blush';
+
+    if (uiBgMode === 'custom') {
+      const customSrc = $('selectFrameCustomBg')?.value || '';
+      v.bgCustomSrc = customSrc;
+      v.bgMode = /\.(mp4|mov|webm)$/i.test(customSrc) ? 'custom_video' : 'custom_image';
+    } else if (uiBgMode === 'blur_video') {
+      v.bgMode = 'blur_video';
+    } else {
+      v.bgMode = 'preset';
+    }
+    v.bgDimOpacity = $('inputFrameBgDim')
+      ? Math.round((parseInt($('inputFrameBgDim').value || '0', 10) / 100) * 100) / 100
+      : (v.bgDimOpacity ?? 0);
+
+    v.frameWidthPct = parseInt($('inputFrameWidthPct')?.value || String(v.frameWidthPct || 85), 10);
+    v.frameAspect = $('selectFrameAspect')?.value || v.frameAspect || '9_16';
+    v.frameRadius = parseInt($('selectFrameRadius')?.value ?? String(v.frameRadius ?? 0), 10);
+    v.frameBorder = $('selectFrameBorder')?.value || v.frameBorder || 'none';
+    v.frameShadow = $('selectFrameShadow')?.value || v.frameShadow || 'soft';
+    v.frameOffsetY = $('inputFrameOffsetY') ? parseInt($('inputFrameOffsetY').value || '24', 10) : (v.frameOffsetY ?? 24);
+
+    v.bottomWatermark = $('inputFrameBottomWm')?.value ?? '';
+    v.bottomWatermarkSize = parseInt($('inputFrameWmSize')?.value || String(v.bottomWatermarkSize || 29), 10);
+    v.bottomWatermarkColor = frameCustomBottomWmColorActive ? ($('inputFrameBottomWmColor')?.value || '') : '';
+    const antiRepostOn = $('chkFrameAntiRepost') ? $('chkFrameAntiRepost').checked : true;
+    const customCenterTxt = $('inputFrameCenterWm')?.value.trim() || '';
+    v.centerWatermark = antiRepostOn ? (customCenterTxt || v.bottomWatermark) : '';
+    const rawOpacityPct = $('inputFrameCenterWmOpacity')
+      ? parseInt($('inputFrameCenterWmOpacity').value || '22', 10)
+      : Math.round((v.centerWatermarkOpacity || 0.22) * 100);
+    v.centerWatermarkOpacity = antiRepostOn ? (Math.max(4, rawOpacityPct) / 100) : 0;
+
+    v.audioMode = $('selectFrameAudioMode')?.value || v.audioMode || 'original';
+    v.videoVolume = $('inputFrameVideoVol')
+      ? Math.round((parseInt($('inputFrameVideoVol').value || '100', 10) / 100) * 100) / 100
+      : (v.videoVolume ?? 1);
+    v.bgmTrack = $('selectFrameBgmTrack')?.value ?? (v.bgmTrack || '');
+    v.tiktokCaption = $('inputFrameCaption') ? $('inputFrameCaption').value : (v.tiktokCaption || '');
+  }
+
+  async function saveCurrentFrameProjectNow({ silent = false } = {}) {
+    if (!state.currentFrameProject || !state.activeFrameProjectId) return;
+    syncFormToFrameVariant();
+    setFrameSaveStatus('saving', 'Menyimpan...');
+    try {
+      const res = await fetch(`/api/frame-projects/${encodeURIComponent(state.activeFrameProjectId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state.currentFrameProject),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan proyek bingkai');
+      setFrameSaveStatus('saved', 'Tersimpan otomatis');
+      const sel = $('selectFrameProject');
+      if (sel) {
+        const opt = Array.from(sel.options).find(o => o.value === state.activeFrameProjectId);
+        if (opt) opt.textContent = state.currentFrameProject.name || state.activeFrameProjectId;
+        if (typeof sel._rebuildCustomSelect === 'function') sel._rebuildCustomSelect();
+        syncSelectUi(sel);
+      }
+      if (!silent) {
+        showToast({ type: 'success', title: 'Proyek Bingkai Tersimpan', message: `"${state.currentFrameProject.name}" berhasil disimpan.` });
+      }
+    } catch (err) {
+      setFrameSaveStatus('error', 'Gagal menyimpan');
+      if (!silent) {
+        showToast({ type: 'error', title: 'Gagal Menyimpan', message: err.message });
+      }
+    }
+  }
+
+  function triggerFrameAutoSave() {
+    if (isLoadingFrameForm || !state.currentFrameProject) return;
+    setFrameSaveStatus('saving', 'Menyimpan...');
+    if (frameAutoSaveTimer) clearTimeout(frameAutoSaveTimer);
+    frameAutoSaveTimer = setTimeout(() => {
+      frameAutoSaveTimer = null;
+      saveCurrentFrameProjectNow({ silent: true });
+    }, 650);
+  }
+
+  function renderFrameLiveStage() {
+    const stage = $('frameLiveStage');
+    if (!stage || !state.currentFrameProject) return;
+    const vk = state.activeFrameVariantKey || 'v1';
+    const v = state.currentFrameProject.variants?.[vk] || {};
+
+    const stageWidth = stage.clientWidth || 270;
+    const scale = stageWidth / 1080;
+
+    const presetKey = v.bgPreset || 'satin_blush';
+    const presetInfo = FRAME_PRESET_META[presetKey] || FRAME_PRESET_META.satin_blush;
+
+    // Reset preset classes on stage
+    Object.values(FRAME_PRESET_META).forEach(m => stage.classList.remove(m.cls));
+    stage.classList.add(presetInfo.cls);
+
+    const bgImg = $('frameLiveBgImg');
+    const bgVid = $('frameLiveBgVideo');
+    const mainVid = $('frameLiveVideo');
+    const emptyMsg = $('frameLiveEmpty');
+
+    const mainVidUrl = v.videoSrc ? `/public/${encodePublicPath(v.videoSrc)}` : '';
+
+    // Background layer
+    if (bgImg) bgImg.style.display = 'none';
+    if (bgVid) {
+      bgVid.style.display = 'none';
+      bgVid.classList.remove('is-blurred');
+    }
+
+    if (v.bgMode === 'custom_image' && v.bgCustomSrc && bgImg) {
+      const targetUrl = `/public/${encodePublicPath(v.bgCustomSrc)}`;
+      bgImg.onload = () => {
+        const sampled = sampleCustomBgZones(bgImg, targetUrl);
+        if (sampled) {
+          const nextAuto = resolveAutoFrameColors(v, presetInfo);
+          v.autoHookColor = nextAuto.hookColor;
+          v.autoWatermarkColor = nextAuto.wmColor;
+          if (!frameCustomHookColorActive && $('inputFrameHookColor')) {
+            $('inputFrameHookColor').value = nextAuto.hookColor;
+          }
+          if (!frameCustomBottomWmColorActive && $('inputFrameBottomWmColor')) {
+            $('inputFrameBottomWmColor').value = nextAuto.wmColor;
+          }
+          renderFrameLiveStage();
+        }
+      };
+      if (bgImg.getAttribute('src') !== targetUrl) {
+        bgImg.src = targetUrl;
+      } else if (bgImg.complete && bgImg.naturalWidth > 0 && !frameBgLumaCache.has(targetUrl)) {
+        sampleCustomBgZones(bgImg, targetUrl);
+      }
+      bgImg.style.display = 'block';
+    } else if (v.bgMode === 'custom_video' && v.bgCustomSrc && bgVid) {
+      const targetUrl = `/public/${encodePublicPath(v.bgCustomSrc)}`;
+      if (bgVid.getAttribute('src') !== targetUrl) {
+        bgVid.src = targetUrl;
+        bgVid.play().catch(() => { });
+      }
+      bgVid.style.display = 'block';
+    } else if (v.bgMode === 'blur_video' && mainVidUrl && bgVid) {
+      if (bgVid.getAttribute('src') !== mainVidUrl) {
+        bgVid.src = mainVidUrl;
+        bgVid.play().catch(() => { });
+      }
+      bgVid.classList.add('is-blurred');
+      bgVid.style.display = 'block';
+    }
+
+    const dimEl = $('frameLiveDim');
+    if (dimEl) {
+      dimEl.style.background = `rgba(18, 15, 14, ${Number(v.bgDimOpacity) || 0})`;
+    }
+
+    const contentEl = $('frameLiveContent');
+    if (contentEl) {
+      const offY = Math.round((Number(v.frameOffsetY ?? 24)) * scale);
+      contentEl.style.transform = `translateY(${offY}px)`;
+    }
+
+    const autoColors = resolveAutoFrameColors(v, presetInfo);
+    v.autoHookColor = autoColors.hookColor;
+    v.autoWatermarkColor = autoColors.wmColor;
+
+    // Hook typography
+    const hookEl = $('frameLiveHook');
+    if (hookEl) {
+      const rawHook = String(v.hookText ?? '').trim();
+      hookEl.style.display = rawHook ? 'block' : 'none';
+      hookEl.textContent = rawHook;
+      const basePx = (Number(v.hookSize) || 58) * scale;
+      const explicitHookColor = (v.hookColor && v.hookColor.trim()) || '';
+      const resolvedColor = explicitHookColor || autoColors.hookColor;
+      const hookTextIsDark = isDarkHexColor(resolvedColor);
+
+      hookEl.style.background = 'transparent';
+      hookEl.style.padding = '0';
+      hookEl.style.borderRadius = '0';
+      hookEl.style.border = 'none';
+      hookEl.style.backdropFilter = 'none';
+      hookEl.style.webkitBackdropFilter = 'none';
+      hookEl.style.webkitTextStroke = '0';
+      hookEl.style.boxShadow = 'none';
+      hookEl.style.fontStyle = 'normal';
+      hookEl.style.marginBottom = `${Math.max(6, Math.round(34 * scale))}px`;
+      hookEl.style.textShadow = hookTextIsDark
+        ? '0 1px 8px rgba(255,255,255,0.65)'
+        : '0 1px 6px rgba(0,0,0,0.48)';
+
+      switch (v.hookFont) {
+        case 'italic_grace':
+          hookEl.style.fontFamily = '"Instrument Serif", Georgia, serif';
+          hookEl.style.fontWeight = '400';
+          hookEl.style.fontStyle = 'italic';
+          hookEl.style.fontSize = `${(basePx * 1.12).toFixed(1)}px`;
+          hookEl.style.color = resolvedColor;
+          break;
+        case 'bodoni_vogue':
+          hookEl.style.fontFamily = '"Bodoni Moda", Georgia, serif';
+          hookEl.style.fontWeight = '600';
+          hookEl.style.fontSize = `${(basePx * 0.96).toFixed(1)}px`;
+          hookEl.style.color = resolvedColor;
+          break;
+        case 'dm_serif':
+        case 'playfair_luxe':
+          hookEl.style.fontFamily = '"DM Serif Display", Georgia, serif';
+          hookEl.style.fontWeight = '400';
+          hookEl.style.fontSize = `${(basePx * 0.98).toFixed(1)}px`;
+          hookEl.style.color = resolvedColor;
+          break;
+        case 'fraunces_soft':
+        case 'cream_tag':
+          hookEl.style.fontFamily = '"Fraunces", Georgia, serif';
+          hookEl.style.fontWeight = '600';
+          hookEl.style.fontSize = `${(basePx * 0.92).toFixed(1)}px`;
+          hookEl.style.color = resolvedColor;
+          break;
+        case 'handwritten_note':
+          hookEl.style.fontFamily = '"Caveat", cursive';
+          hookEl.style.fontWeight = '700';
+          hookEl.style.fontSize = `${(basePx * 1.22).toFixed(1)}px`;
+          hookEl.style.color = resolvedColor;
+          break;
+        case 'coquette_script':
+          hookEl.style.fontFamily = '"Dancing Script", cursive';
+          hookEl.style.fontWeight = '700';
+          hookEl.style.fontSize = `${(basePx * 1.16).toFixed(1)}px`;
+          hookEl.style.color = resolvedColor;
+          break;
+        case 'clean_sans':
+        case 'outline_bold':
+        case 'highlight_marker':
+          hookEl.style.fontFamily = '"Plus Jakarta Sans", Inter, sans-serif';
+          hookEl.style.fontWeight = '700';
+          hookEl.style.fontSize = `${(basePx * 0.86).toFixed(1)}px`;
+          hookEl.style.color = resolvedColor;
+          break;
+        case 'soft_pill':
+          hookEl.style.fontFamily = '"Plus Jakarta Sans", Inter, sans-serif';
+          hookEl.style.fontWeight = '700';
+          hookEl.style.fontSize = `${(basePx * 0.78).toFixed(1)}px`;
+          hookEl.style.color = explicitHookColor || '#292220';
+          hookEl.style.background = 'rgba(255, 255, 255, 0.92)';
+          hookEl.style.padding = `${Math.max(3, Math.round(14 * scale))}px ${Math.max(8, Math.round(30 * scale))}px`;
+          hookEl.style.borderRadius = `${Math.max(6, Math.round(26 * scale))}px`;
+          hookEl.style.boxShadow = '0 4px 12px rgba(36, 24, 22, 0.12)';
+          hookEl.style.textShadow = 'none';
+          break;
+        case 'dark_pill':
+          hookEl.style.fontFamily = '"Plus Jakarta Sans", Inter, sans-serif';
+          hookEl.style.fontWeight = '700';
+          hookEl.style.fontSize = `${(basePx * 0.78).toFixed(1)}px`;
+          hookEl.style.color = explicitHookColor || '#FAF7F2';
+          hookEl.style.background = 'rgba(20, 18, 18, 0.86)';
+          hookEl.style.padding = `${Math.max(3, Math.round(14 * scale))}px ${Math.max(8, Math.round(30 * scale))}px`;
+          hookEl.style.borderRadius = `${Math.max(6, Math.round(26 * scale))}px`;
+          hookEl.style.boxShadow = '0 5px 14px rgba(0, 0, 0, 0.28)';
+          hookEl.style.textShadow = 'none';
+          break;
+        case 'serif_editorial':
+        case 'glass_frosted':
+        default:
+          hookEl.style.fontFamily = '"Cormorant Garamond", Georgia, serif';
+          hookEl.style.fontWeight = '600';
+          hookEl.style.fontSize = `${(basePx * 1.06).toFixed(1)}px`;
+          hookEl.style.color = resolvedColor;
+          break;
+      }
+    }
+
+    // Center video box (rumus dimensi identik 1:1 dengan FrameAffiliateVideo.tsx)
+    const boxEl = $('frameLiveBox');
+    if (boxEl) {
+      const wPct = Math.max(48, Math.min(92, Number(v.frameWidthPct) || 85));
+      const ratioMap = { '9_16': 9 / 16, '4_5': 4 / 5, '3_4': 3 / 4, '1_1': 1 };
+      const ratio = ratioMap[v.frameAspect] || (9 / 16);
+      const maxBoxH = Math.round(1920 * 0.72);
+      let boxW = Math.round((1080 * wPct) / 100);
+      let boxH = Math.round(boxW / ratio);
+      if (boxH > maxBoxH) {
+        boxH = maxBoxH;
+        boxW = Math.round(boxH * ratio);
+      }
+      boxEl.style.width = `${(boxW * scale).toFixed(1)}px`;
+      boxEl.style.height = `${(boxH * scale).toFixed(1)}px`;
+      boxEl.style.maxHeight = 'none';
+      boxEl.style.aspectRatio = 'auto';
+      boxEl.style.borderRadius = `${Math.round((Number(v.frameRadius) || 0) * scale)}px`;
+
+      boxEl.style.border = 'none';
+      boxEl.style.outline = 'none';
+      if (v.frameBorder === 'thin_white') {
+        boxEl.style.border = '1.5px solid rgba(255,255,255,0.88)';
+      } else if (v.frameBorder === 'warm_cream') {
+        boxEl.style.border = `${Math.max(2, Math.round(6 * scale))}px solid #FAF5EE`;
+      } else if (v.frameBorder === 'glass') {
+        boxEl.style.border = '1px solid rgba(255,255,255,0.55)';
+        boxEl.style.outline = `${Math.max(2, Math.round(7 * scale))}px solid rgba(255,255,255,0.16)`;
+      }
+
+      boxEl.style.boxShadow = v.frameShadow === 'deep'
+        ? '0 10px 26px rgba(24,16,14,0.34)'
+        : (v.frameShadow === 'soft' ? '0 6px 16px rgba(42,28,26,0.16)' : 'none');
+    }
+
+    if (mainVid && emptyMsg) {
+      if (mainVidUrl) {
+        emptyMsg.style.display = 'none';
+        mainVid.style.display = 'block';
+        if (mainVid.getAttribute('src') !== mainVidUrl) {
+          mainVid.src = mainVidUrl;
+          mainVid.currentTime = Number(v.startSec) || 0;
+          if (state.studioSubMode === 'frame') {
+            mainVid.play().catch(() => { });
+          }
+        }
+      } else {
+        mainVid.pause();
+        mainVid.removeAttribute('src');
+        mainVid.style.display = 'none';
+        emptyMsg.style.display = 'flex';
+      }
+    }
+
+    // Watermarks
+    const cwmEl = $('frameLiveCenterWm');
+    const wmPx = Number(v.bottomWatermarkSize) || 29;
+    if (cwmEl) {
+      const cwmTxt = String(v.centerWatermark ?? '').trim();
+      const op = Number(v.centerWatermarkOpacity ?? 0.22);
+      cwmEl.style.display = (cwmTxt && op > 0) ? 'flex' : 'none';
+      cwmEl.textContent = cwmTxt;
+      cwmEl.style.fontSize = `${Math.max(6, (wmPx * 1.04) * scale).toFixed(1)}px`;
+      cwmEl.style.color = `rgba(255, 255, 255, ${op})`;
+    }
+
+    const bwmEl = $('frameLiveBottomWm');
+    if (bwmEl) {
+      const bwmTxt = String(v.bottomWatermark ?? '').trim();
+      const resolvedWmColor = (v.bottomWatermarkColor && v.bottomWatermarkColor.trim()) || autoColors.wmColor;
+      const wmTextIsDark = isDarkHexColor(resolvedWmColor);
+      bwmEl.style.display = bwmTxt ? 'block' : 'none';
+      bwmEl.textContent = bwmTxt;
+      bwmEl.style.fontSize = `${Math.max(6, wmPx * scale).toFixed(1)}px`;
+      bwmEl.style.marginTop = `${Math.max(4, Math.round(26 * scale))}px`;
+      bwmEl.style.color = resolvedWmColor;
+      bwmEl.style.textShadow = wmTextIsDark
+        ? '0 1px 6px rgba(255,255,255,0.65)'
+        : '0 1px 5px rgba(0,0,0,0.5)';
+    }
+  }
+
+  async function uploadAssetForFrameStudio(file, kind = 'video') {
+    if (!file) return;
+    const banner = $('frameDownloadBanner');
+    if (banner) {
+      banner.style.display = 'block';
+      banner.className = 'feedback-banner warn';
+      banner.textContent = `Mengunggah ${file.name} (${formatBytes(file.size)})...`;
+    }
+    try {
+      const uploadQuery = kind === 'bg'
+        ? `filename=${encodeURIComponent(file.name)}&folder=frame-backgrounds`
+        : `filename=${encodeURIComponent(file.name)}&folder=frame-studio${state.activeFrameProjectId ? `&frameProjectId=${encodeURIComponent(state.activeFrameProjectId)}` : ''}`;
+      const res = await fetch(`/api/upload?${uploadQuery}`, {
+        method: 'POST',
+        body: file,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengunggah file');
+
+      await loadFrameAssets(state.activeFrameProjectId);
+      populateFrameAssetSelectors();
+
+      if (kind === 'video') {
+        if ($('selectFrameVideo')) {
+          $('selectFrameVideo').value = data.filename;
+          syncSelectUi($('selectFrameVideo'));
+        }
+        const foundVid = (state.frameAssets?.videos || []).find(v => v.name === data.filename);
+        const dur = foundVid?.durationSec || 12;
+        if ($('inputFrameStartSec')) $('inputFrameStartSec').value = '0';
+        if ($('inputFrameEndSec')) $('inputFrameEndSec').value = String(dur);
+        updateFrameVideoDurationBadge(data.filename);
+      } else {
+        if ($('selectFrameCustomBg')) {
+          $('selectFrameCustomBg').value = data.filename;
+          syncSelectUi($('selectFrameCustomBg'));
+        }
+        renderFrameCustomBgGallery(data.filename);
+      }
+
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+
+      if (banner) {
+        banner.className = 'feedback-banner success';
+        banner.textContent = `Berhasil mengunggah ${file.name} (${data.sizeMB} MB).`;
+      }
+      return data.filename || null;
+    } catch (err) {
+      if (banner) {
+        banner.className = 'feedback-banner error';
+        banner.textContent = `Gagal mengunggah: ${err.message}`;
+      }
+      showToast({ type: 'error', title: 'Gagal Mengunggah', message: err.message });
+      return null;
+    }
+  }
+
+  function initFrameStudio() {
+    // Restore workflow automation toggles & default signature preset UI
+    try {
+      const autoAiChk = $('chkFrameAutoAiEnhance');
+      if (autoAiChk) {
+        autoAiChk.checked = localStorage.getItem(FRAME_AUTO_AI_KEY) === '1';
+        autoAiChk.addEventListener('change', () => {
+          try {
+            localStorage.setItem(FRAME_AUTO_AI_KEY, autoAiChk.checked ? '1' : '0');
+          } catch (_) { }
+        });
+      }
+      const autoModeBtn = $('btnFrameAutoEnhanceMode');
+      const syncAutoModeBtn = (modeVal) => {
+        if (!autoModeBtn) return;
+        const m = modeVal === 'ai' ? 'ai' : 'fast';
+        autoModeBtn.dataset.mode = m;
+        autoModeBtn.textContent = m === 'ai' ? 'AI 2x' : 'HD Kilat';
+      };
+      if (autoModeBtn) {
+        syncAutoModeBtn(localStorage.getItem(FRAME_AUTO_ENHANCE_MODE_KEY) || 'fast');
+        autoModeBtn.addEventListener('click', () => {
+          const nextMode = autoModeBtn.dataset.mode === 'ai' ? 'fast' : 'ai';
+          syncAutoModeBtn(nextMode);
+          try {
+            localStorage.setItem(FRAME_AUTO_ENHANCE_MODE_KEY, nextMode);
+          } catch (_) { }
+        });
+      }
+      const autoDriveChk = $('chkFrameAutoUploadDrive');
+      if (autoDriveChk) {
+        autoDriveChk.checked = localStorage.getItem(FRAME_AUTO_DRIVE_KEY) === '1';
+        autoDriveChk.addEventListener('change', () => {
+          try {
+            localStorage.setItem(FRAME_AUTO_DRIVE_KEY, autoDriveChk.checked ? '1' : '0');
+          } catch (_) { }
+        });
+      }
+    } catch (_) { }
+    syncFrameDefaultStyleUI();
+
+    $('btnFrameSaveDefaultStyle')?.addEventListener('click', () => {
+      if (!state.currentFrameProject) {
+        showToast({ type: 'warn', title: 'Belum Ada Proyek', message: 'Pilih atau buat proyek terlebih dahulu.' });
+        return;
+      }
+      syncFormToFrameVariant();
+      const v1 = state.currentFrameProject?.variants?.v1;
+      if (!v1) return;
+      const style = {};
+      FRAME_DEFAULT_STYLE_FIELDS.forEach(key => {
+        style[key] = v1[key];
+      });
+      try {
+        localStorage.setItem(FRAME_DEFAULT_STYLE_KEY, JSON.stringify({
+          savedAt: new Date().toISOString(),
+          style,
+        }));
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal Menyimpan Default', message: err.message });
+        return;
+      }
+      syncFrameDefaultStyleUI();
+      showToast({
+        type: 'success',
+        title: 'Gaya Default Disimpan',
+        message: 'Background, hook, bingkai, watermark & audio sekarang otomatis dipakai di semua proyek baru.',
+      });
+    });
+
+    $('btnFrameApplyDefaultStyle')?.addEventListener('click', () => {
+      const proj = state.currentFrameProject;
+      if (!proj) return;
+      if (!proj.variants) proj.variants = { v1: {} };
+      if (!proj.variants.v1) proj.variants.v1 = {};
+      if (!applyDefaultStyleToVariant(proj.variants.v1)) {
+        showToast({ type: 'info', title: 'Belum Ada Default', message: 'Klik "Jadikan Default" dulu untuk menyimpan gaya favoritmu.' });
+        return;
+      }
+      populateFrameFormFromState();
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+      showToast({
+        type: 'success',
+        title: 'Gaya Default Diterapkan',
+        message: 'Desain proyek aktif disesuaikan ke gaya default tersimpan.',
+      });
+    });
+
+    // 1. Sub-mode switcher (Storyboard vs Bingkai Estetik)
+    $('studioSubModeBar')?.addEventListener('click', e => {
+      const btn = e.target.closest('.studio-submode-btn');
+      if (!btn) return;
+      switchStudioSubMode(btn.dataset.studioMode);
+    });
+
+    // Sync Safe Area TikTok button also with #frameLiveStage
+    el.btnToggleSafeArea?.addEventListener('click', () => {
+      setTimeout(() => {
+        const isSafeActive = el.tiktokSafeAreaOverlay?.classList.contains('active')
+          || $('livePreviewStage')?.classList.contains('show-safe');
+        $('frameLiveStage')?.classList.toggle('show-safe', Boolean(isSafeActive));
+      }, 10);
+    });
+
+    // 2. Project CRUD
+    $('selectFrameProject')?.addEventListener('change', e => {
+      selectFrameProjectById(e.target.value);
+    });
+    $('btnRefreshFrameProjects')?.addEventListener('click', () => {
+      loadFrameProjectsList({ preserveActive: true });
+    });
+    $('btnSaveFrameProject')?.addEventListener('click', () => {
+      saveCurrentFrameProjectNow({ silent: false });
+    });
+    $('btnNewFrameProject')?.addEventListener('click', async () => {
+      const name = await showPromptDialog({
+        title: 'Proyek Bingkai Estetik Baru',
+        message: 'Masukkan nama proyek / konten affiliate baru:',
+        defaultValue: '',
+        placeholder: 'Contoh: Cardigan Knit Bestie',
+        confirmText: 'Buat Proyek',
+        cancelText: 'Batal',
+      });
+      if (!name) return;
+      const slug = name.toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || `bingkai-${Date.now()}`;
+      const baseWm = (state.defaultWatermark || '@spillbyna').split('|')[0].trim() || '@spillbyna';
+      const newProj = {
+        id: slug,
+        studioMode: 'frame',
+        name,
+        customOutputName: '',
+        videoSource: '',
+        socialUrl: '',
+        variants: {
+          v1: {
+            title: 'Variasi 1',
+            videoSrc: '',
+            startSec: 0,
+            endSec: 12,
+            bgMode: 'preset',
+            bgPreset: 'satin_blush',
+            bgCustomSrc: '',
+            bgDimOpacity: 0,
+            hookText: '',
+            hookFont: 'serif_editorial',
+            hookColor: '',
+            hookSize: 58,
+            hookAnimation: 'soft_float',
+            frameWidthPct: 85,
+            frameAspect: '9_16',
+            frameRadius: 0,
+            frameBorder: 'none',
+            frameShadow: 'soft',
+            frameOffsetY: 24,
+            bottomWatermark: baseWm,
+            bottomWatermarkColor: '',
+            centerWatermark: baseWm,
+            centerWatermarkOpacity: 0.22,
+            audioMode: 'original',
+            videoVolume: 1,
+            bgmTrack: '',
+            tiktokCaption: '',
+          },
+          v2: {
+            title: 'Variasi 2',
+            videoSrc: '',
+            startSec: 0,
+            endSec: 12,
+            bgMode: 'preset',
+            bgPreset: 'satin_ivory',
+            bgCustomSrc: '',
+            bgDimOpacity: 0,
+            hookText: '',
+            hookFont: 'italic_grace',
+            hookColor: '',
+            hookSize: 58,
+            hookAnimation: 'gentle_pop',
+            frameWidthPct: 85,
+            frameAspect: '9_16',
+            frameRadius: 16,
+            frameBorder: 'thin_white',
+            frameShadow: 'soft',
+            frameOffsetY: 24,
+            bottomWatermark: baseWm,
+            bottomWatermarkColor: '',
+            centerWatermark: baseWm,
+            centerWatermarkOpacity: 0.22,
+            audioMode: 'original',
+            videoVolume: 1,
+            bgmTrack: '',
+            tiktokCaption: '',
+          },
+        },
+      };
+      applyDefaultStyleToVariant(newProj.variants.v1);
+      await fetch(`/api/frame-projects/${encodeURIComponent(slug)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newProj),
+      });
+      state.activeFrameProjectId = slug;
+      await loadFrameProjectsList({ preserveActive: true });
+      await selectFrameProjectById(slug);
+      showToast({ type: 'success', title: 'Proyek Dibuat', message: `Proyek "${name}" siap diedit.` });
+    });
+
+    $('btnDeleteFrameProject')?.addEventListener('click', async () => {
+      if (!state.activeFrameProjectId || !state.currentFrameProject) return;
+      const ok = await showConfirmDialog({
+        title: 'Hapus Proyek Bingkai?',
+        message: `Hapus proyek <strong>"${escapeHtml(state.currentFrameProject.name)}"</strong>?`,
+        subtext: 'File video yang sudah diunduh di public/frame-studio tetap aman.',
+        confirmText: 'Ya, Hapus',
+        isDanger: true,
+      });
+      if (!ok) return;
+      await fetch(`/api/frame-projects/${encodeURIComponent(state.activeFrameProjectId)}?deleteAssets=true`, { method: 'DELETE' });
+      state.activeFrameProjectId = null;
+      state.currentFrameProject = null;
+      await loadFrameProjectsList({ preserveActive: false });
+      showToast({ type: 'info', title: 'Proyek Dihapus', message: 'Proyek bingkai berhasil dihapus.' });
+    });
+
+    // 3. Download Video via Link TikTok / Instagram (yt-dlp)
+    $('btnDownloadSocialUrl')?.addEventListener('click', async () => {
+      const urlInp = $('inputFrameSocialUrl');
+      const btn = $('btnDownloadSocialUrl');
+      const banner = $('frameDownloadBanner');
+      const rawUrl = urlInp?.value.trim() || '';
+      if (!rawUrl) {
+        showToast({ type: 'warn', title: 'Link Kosong', message: 'Tempel link video TikTok atau Instagram terlebih dahulu.' });
+        urlInp?.focus();
+        return;
+      }
+      const origHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<span>⏳</span> <span>Mengunduh...</span>`;
+      if (banner) {
+        banner.style.display = 'block';
+        banner.className = 'feedback-banner warn';
+        banner.textContent = 'Mengambil video HD tanpa watermark...';
+      }
+      try {
+        const res = await fetch('/api/frame/download-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: rawUrl, projectId: state.activeFrameProjectId }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || 'Gagal mengunduh video dari link tersebut.');
+        }
+        await loadFrameAssets(state.activeFrameProjectId);
+        populateFrameAssetSelectors();
+        if ($('selectFrameVideo')) {
+          $('selectFrameVideo').value = data.filename;
+          syncSelectUi($('selectFrameVideo'));
+        }
+        if ($('inputFrameStartSec')) $('inputFrameStartSec').value = '0';
+        if ($('inputFrameEndSec')) $('inputFrameEndSec').value = String(data.durationSec || 12);
+        updateFrameVideoDurationBadge(data.filename);
+
+        if (state.currentFrameProject) {
+          state.currentFrameProject.videoSource = data.filename;
+          if (!state.currentFrameProject.variants) state.currentFrameProject.variants = { v1: {} };
+          if (!state.currentFrameProject.variants.v1) state.currentFrameProject.variants.v1 = {};
+          state.currentFrameProject.variants.v1.videoSrc = data.filename;
+          state.currentFrameProject.variants.v1.startSec = 0;
+          state.currentFrameProject.variants.v1.endSec = data.durationSec || 12;
+        }
+        syncFormToFrameVariant();
+        renderFrameLiveStage();
+        triggerFrameAutoSave();
+        showToast({
+          type: 'success',
+          title: 'Video Berhasil Diambil',
+          message: `Tersimpan di public/${data.filename} (${data.sizeMB} MB · ${data.durationSec}s).`,
+        });
+        if ($('chkFrameAutoAiEnhance')?.checked && !/(_hd|_aihd)\.mp4$/i.test(String(data.filename || ''))) {
+          const autoMode = $('btnFrameAutoEnhanceMode')?.dataset.mode === 'ai' ? 'ai' : 'fast';
+          await runFrameVideoEnhance(autoMode);
+        }
+      } catch (err) {
+        if (banner) {
+          banner.style.display = 'block';
+          banner.className = 'feedback-banner error';
+          banner.textContent = err.message;
+        }
+        showToast({ type: 'error', title: 'Gagal Mengambil Video', message: err.message });
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    });
+
+    // 4. Local Video & Custom Background Uploads
+    $('btnFrameUploadVideo')?.addEventListener('click', () => $('frameVideoUploadInput')?.click());
+    $('frameVideoUploadInput')?.addEventListener('change', async e => {
+      const file = e.target.files?.[0];
+      if (file) {
+        e.target.value = '';
+        const uploadedName = await uploadAssetForFrameStudio(file, 'video');
+        if (uploadedName && $('chkFrameAutoAiEnhance')?.checked && !/(_hd|_aihd)\.mp4$/i.test(String(uploadedName))) {
+          const autoMode = $('btnFrameAutoEnhanceMode')?.dataset.mode === 'ai' ? 'ai' : 'fast';
+          await runFrameVideoEnhance(autoMode);
+        }
+      }
+    });
+
+    $('btnFrameUploadBg')?.addEventListener('click', () => $('frameBgUploadInput')?.click());
+    $('frameBgUploadInput')?.addEventListener('change', e => {
+      if (e.target.files?.[0]) {
+        uploadAssetForFrameStudio(e.target.files[0], 'bg');
+        e.target.value = '';
+      }
+    });
+
+    $('selectFrameVideo')?.addEventListener('change', e => {
+      const val = e.target.value;
+      const found = (state.frameAssets?.videos || []).find(v => v.name === val);
+      if (found?.durationSec) {
+        if ($('inputFrameStartSec')) $('inputFrameStartSec').value = '0';
+        if ($('inputFrameEndSec')) $('inputFrameEndSec').value = String(found.durationSec);
+      }
+      updateFrameVideoDurationBadge(val);
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    $('btnFrameUseFullDuration')?.addEventListener('click', () => {
+      const val = $('selectFrameVideo')?.value || '';
+      const found = (state.frameAssets?.videos || []).find(v => v.name === val);
+      if (!found?.durationSec) {
+        showToast({ type: 'info', title: 'Pilih Video', message: 'Pilih video terlebih dahulu untuk membaca durasi penuhnya.' });
+        return;
+      }
+      if ($('inputFrameStartSec')) $('inputFrameStartSec').value = '0';
+      if ($('inputFrameEndSec')) $('inputFrameEndSec').value = String(found.durationSec);
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    // 5. Variant V1 / V2 Switch & Copy
+    $('frameVariantSeg')?.addEventListener('click', e => {
+      const btn = e.target.closest('button[data-fvar]');
+      if (!btn) return;
+      syncFormToFrameVariant();
+      state.activeFrameVariantKey = btn.dataset.fvar;
+      populateFrameFormFromState();
+    });
+
+    $('btnFrameCopyVariant')?.addEventListener('click', () => {
+      if (!state.currentFrameProject) return;
+      syncFormToFrameVariant();
+      const srcKey = state.activeFrameVariantKey || 'v1';
+      const dstKey = srcKey === 'v1' ? 'v2' : 'v1';
+      state.currentFrameProject.variants[dstKey] = JSON.parse(JSON.stringify(state.currentFrameProject.variants[srcKey]));
+      triggerFrameAutoSave();
+      showToast({
+        type: 'success',
+        title: 'Variasi Disalin',
+        message: `Pengaturan ${srcKey.toUpperCase()} berhasil disalin ke ${dstKey.toUpperCase()}.`,
+      });
+    });
+
+    // 6. Sub-Tab Desain vs Link & Caption, Toggle Gaya Watermark, Sumber Video, & Kartu Aktif
+    $('frameWorkspaceTabs')?.addEventListener('click', e => {
+      const btn = e.target.closest('button[data-ftab]');
+      if (!btn) return;
+      const targetTab = btn.dataset.ftab;
+      $('frameWorkspaceTabs').querySelectorAll('button[data-ftab]').forEach(b => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      document.querySelectorAll('#studioLeftFrame .frame-workspace-pane').forEach(pane => {
+        pane.classList.toggle('active', pane.dataset.ftab === targetTab);
+      });
+    });
+
+    $('btnToggleFrameWmStyle')?.addEventListener('click', () => {
+      const panel = $('frameWmStylePanel');
+      const btn = $('btnToggleFrameWmStyle');
+      if (!panel || !btn) return;
+      const isOpen = panel.style.display !== 'none';
+      panel.style.display = isOpen ? 'none' : '';
+      btn.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+    });
+
+    $('frameVideoSourceSeg')?.addEventListener('click', e => {
+      const btn = e.target.closest('button[data-vsrc]');
+      if (!btn) return;
+      const mode = btn.dataset.vsrc;
+      $('frameVideoSourceSeg').querySelectorAll('button[data-vsrc]').forEach(b => {
+        const active = b === btn;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      if ($('frameVideoPaneUrl')) $('frameVideoPaneUrl').style.display = mode === 'url' ? 'block' : 'none';
+      if ($('frameVideoPaneFile')) $('frameVideoPaneFile').style.display = mode === 'file' ? 'block' : 'none';
+    });
+
+    $('btnFrameQuickTrim')?.addEventListener('click', () => {
+      const adv = $('frameAdvDrawer');
+      if (adv) {
+        adv.open = true;
+        adv.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      setTimeout(() => $('inputFrameStartSec')?.focus(), 120);
+    });
+
+    $('btnFrameQuickChange')?.addEventListener('click', () => {
+      const wrap = $('frameVideoInputWrap');
+      const isHidden = wrap && wrap.style.display === 'none';
+      if (isHidden) {
+        setFrameVideoInputVisible(true);
+        const isFileTab = $('frameVideoPaneFile')?.style.display !== 'none';
+        if (!isFileTab) {
+          const urlInp = $('inputFrameSocialUrl');
+          if (urlInp) {
+            urlInp.focus();
+            urlInp.select();
+          }
+        }
+        return;
+      }
+      const isFileTab = $('frameVideoPaneFile')?.style.display !== 'none';
+      if (isFileTab) {
+        $('btnFrameUploadVideo')?.click();
+      } else {
+        setFrameVideoInputVisible(false);
+      }
+    });
+
+    async function runFrameVideoEnhance(mode) {
+      const currentVid = $('selectFrameVideo')?.value || state.currentFrameProject?.variants?.v1?.videoSrc || '';
+      if (!currentVid) {
+        showToast({ type: 'warn', title: 'Belum Ada Video', message: 'Ambil link atau unggah video MP4 terlebih dahulu.' });
+        return;
+      }
+      const btnFast = $('btnFrameEnhanceFast');
+      const btnAi = $('btnFrameEnhanceAi');
+      const banner = $('frameDownloadBanner');
+      const progBox = $('frameEnhanceProgressBox');
+      const progTxt = $('frameEnhanceProgressText');
+      const progPct = $('frameEnhanceProgressPct');
+      const progFill = $('frameEnhanceProgressFill');
+      const origFast = btnFast?.innerHTML || '';
+      const origAi = btnAi?.innerHTML || '';
+
+      if (btnFast) btnFast.disabled = true;
+      if (btnAi) btnAi.disabled = true;
+      if (mode === 'fast' && btnFast) btnFast.innerHTML = '<span>⏳ 0%</span>';
+      if (mode === 'ai' && btnAi) btnAi.innerHTML = '<span>⏳ 0%</span>';
+
+      if (banner) banner.style.display = 'none';
+      if (progBox) {
+        progBox.style.display = 'flex';
+        if (progTxt) {
+          progTxt.textContent = mode === 'ai'
+            ? 'Tahap 1/3 · Menyiapkan AI 2x...'
+            : 'Menjernihkan video via GPU Shader FSRCNNX...';
+        }
+        if (progPct) progPct.textContent = '2%';
+        if (progFill) progFill.style.width = '2%';
+      }
+      if (banner) {
+        banner.style.display = 'block';
+        banner.className = 'feedback-banner warn';
+        banner.textContent = mode === 'ai'
+          ? 'AI Upscale 2x (Real-ESRGAN RX 6600) sedang memproses video...'
+          : 'HD Kilat (GPU Shader FSRCNNX + AMD AMF) sedang berjalan (~2 sampai 6 detik)...';
+      }
+
+      // Lepas kunci file pada player browser agar video lama bisa langsung dihapus otomatis di Windows
+      const liveVidEl = $('frameLiveVideo');
+      const liveBgVidEl = $('frameLiveBgVideo');
+      [liveVidEl, liveBgVidEl].forEach(vEl => {
+        if (vEl && vEl.getAttribute('src')) {
+          vEl.pause();
+          vEl.removeAttribute('src');
+          vEl.load();
+        }
+      });
+      try {
+        const res = await fetch('/api/frame/enhance-video', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            videoSrc: currentVid,
+            mode,
+            frameProjectId: state.activeFrameProjectId || '',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal menjernihkan video');
+
+        await loadFrameAssets(state.activeFrameProjectId);
+        populateFrameAssetSelectors();
+        if ($('selectFrameVideo')) {
+          $('selectFrameVideo').value = data.filename;
+          syncSelectUi($('selectFrameVideo'));
+        }
+        updateFrameVideoDurationBadge(data.filename);
+        if (state.currentFrameProject) {
+          state.currentFrameProject.videoSource = data.filename;
+          if (!state.currentFrameProject.variants) state.currentFrameProject.variants = { v1: {} };
+          if (!state.currentFrameProject.variants.v1) state.currentFrameProject.variants.v1 = {};
+          state.currentFrameProject.variants.v1.videoSrc = data.filename;
+        }
+        syncFormToFrameVariant();
+        renderFrameLiveStage();
+        triggerFrameAutoSave();
+
+        if (banner) {
+          banner.style.display = 'block';
+          banner.className = 'feedback-banner success';
+          banner.textContent = mode === 'ai'
+            ? `AI Upscale 2x selesai dalam ${data.elapsedSec}s! File aktif: ${data.displayName} (${data.sizeMB} MB).`
+            : `HD Kilat GPU Shader selesai dalam ${data.elapsedSec}s! File aktif: ${data.displayName} (${data.sizeMB} MB).`;
+        }
+        showToast({
+          type: 'success',
+          title: mode === 'ai' ? 'AI Upscale Selesai' : 'HD Kilat Selesai',
+          message: `${data.displayName} siap digunakan (${data.sizeMB} MB · ${data.elapsedSec}s).`,
+        });
+      } catch (err) {
+        if (banner) {
+          banner.style.display = 'block';
+          banner.className = 'feedback-banner error';
+          banner.textContent = err.message;
+        }
+        showToast({ type: 'error', title: 'Gagal Meningkatkan Kualitas', message: err.message });
+      } finally {
+        if (progBox) progBox.style.display = 'none';
+        if (btnFast) {
+          btnFast.disabled = false;
+          btnFast.innerHTML = origFast;
+        }
+        if (btnAi) {
+          btnAi.disabled = false;
+          btnAi.innerHTML = origAi;
+        }
+      }
+    }
+
+    $('btnFrameEnhanceFast')?.addEventListener('click', () => runFrameVideoEnhance('fast'));
+    $('btnFrameEnhanceAi')?.addEventListener('click', () => runFrameVideoEnhance('ai'));
+
+    // Kit Bantu Gemini (1-Klik Salin Gambar Kolase 4 Frame)
+    let latestGeminiCollageDataUrl = '';
+    const closeGeminiModal = () => {
+      if ($('modalFrameGeminiHelper')) $('modalFrameGeminiHelper').style.display = 'none';
+    };
+    $('btnCloseGeminiHelperModal')?.addEventListener('click', closeGeminiModal);
+    $('btnCloseGeminiHelperModal2')?.addEventListener('click', closeGeminiModal);
+    $('modalFrameGeminiHelper')?.addEventListener('click', e => {
+      if (e.target === $('modalFrameGeminiHelper')) closeGeminiModal();
+    });
+
+    $('btnFrameGeminiHelper')?.addEventListener('click', async () => {
+      const btn = $('btnFrameGeminiHelper');
+      const origHtml = btn?.innerHTML || '';
+      syncFormToFrameVariant();
+      const videoSrc = $('selectFrameVideo')?.value || state.currentFrameProject?.variants?.v1?.videoSrc || '';
+      if (!videoSrc) {
+        showToast({ type: 'warn', title: 'Belum Ada Video', message: 'Ambil link atau unggah video MP4 terlebih dahulu.' });
+        return;
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>⏳ Menyalin...</span>';
+      }
+
+      try {
+        const productName = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || '').trim();
+        const category = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || '').trim();
+        const spillId = (state.currentFrameProject?.spillId || '').trim();
+
+        const blobPromise = (async () => {
+          const res = await fetch('/api/frame/gemini-kit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ videoSrc, productName, category, spillId }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.imageDataUrl) {
+            throw new Error(data.error || 'Gagal membuat gambar kolase video');
+          }
+          latestGeminiCollageDataUrl = data.imageDataUrl;
+          const imgRes = await fetch(data.imageDataUrl);
+          return imgRes.blob();
+        })();
+
+        if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
+        } else {
+          await blobPromise;
+          throw new Error('Browser tidak mendukung salin gambar otomatis.');
+        }
+
+        showToast({ type: 'success', title: 'Gambar Tersalin', message: 'Kolase 4 frame tersalin. Langsung tekan Ctrl+V di Gemini.' });
+        if (btn) {
+          btn.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-check"></use></svg> <span>Tersalin</span>';
+          setTimeout(() => {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = origHtml;
+            }
+          }, 1600);
+          return;
+        }
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal Salin Gambar', message: err.message });
+      }
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    });
+
+    $('btnGeminiCopyCollage')?.addEventListener('click', async () => {
+      if (!latestGeminiCollageDataUrl) return;
+      try {
+        const resp = await fetch(latestGeminiCollageDataUrl);
+        const blob = await resp.blob();
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showToast({ type: 'success', title: 'Gambar Kolase Tersalin', message: 'Langsung tekan Ctrl+V di kolom chat Gemini.' });
+      } catch (_) {
+        showToast({ type: 'warn', title: 'Gagal Salin Otomatis', message: 'Klik kanan pada gambar kolase lalu pilih "Copy image".' });
+      }
+    });
+
+    $('btnGeminiCopyPrompt')?.addEventListener('click', async () => {
+      const txt = $('geminiPromptPreview')?.value.trim() || '';
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast({ type: 'success', title: 'Prompt Tersalin', message: 'Langsung tekan Ctrl+V di kolom chat Gemini.' });
+      } catch (_) { }
+    });
+
+    function adjustFrameHookSize(delta) {
+      const inp = $('inputFrameHookSize');
+      if (!inp) return;
+      const min = parseInt(inp.min || '32', 10);
+      const max = parseInt(inp.max || '92', 10);
+      const next = Math.min(max, Math.max(min, (parseInt(inp.value || '58', 10) || 58) + delta));
+      inp.value = String(next);
+      if ($('lblFrameHookSize')) $('lblFrameHookSize').textContent = `${next}px`;
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    }
+
+    $('btnFrameHookSizeDec')?.addEventListener('click', () => adjustFrameHookSize(-2));
+    $('btnFrameHookSizeInc')?.addEventListener('click', () => adjustFrameHookSize(2));
+
+    const onHookColorPickerChange = () => {
+      frameCustomHookColorActive = true;
+      syncFrameHookColorButtons();
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    };
+    $('inputFrameHookColor')?.addEventListener('input', onHookColorPickerChange);
+    $('inputFrameHookColor')?.addEventListener('change', onHookColorPickerChange);
+
+    document.querySelector('.frame-color-quick:not(.frame-wm-color-quick)')?.addEventListener('click', e => {
+      const btn = e.target.closest('button[data-hcolor]');
+      if (!btn) return;
+      const val = btn.dataset.hcolor;
+      if (val === 'auto') {
+        frameCustomHookColorActive = false;
+        syncFormToFrameVariant();
+        const curV = state.currentFrameProject?.variants?.v1 || {};
+        const presetKey = $('frameBgPresetGrid')?.querySelector('.frame-bg-card.active')?.dataset.preset || curV.bgPreset || 'satin_blush';
+        const info = FRAME_PRESET_META[presetKey] || FRAME_PRESET_META.satin_blush;
+        const autoC = resolveAutoFrameColors(curV, info);
+        if ($('inputFrameHookColor')) $('inputFrameHookColor').value = autoC.hookColor;
+      } else {
+        frameCustomHookColorActive = true;
+        if ($('inputFrameHookColor')) $('inputFrameHookColor').value = val;
+      }
+      syncFrameHookColorButtons();
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    const onWmColorPickerChange = () => {
+      frameCustomBottomWmColorActive = true;
+      syncFrameWmColorButtons();
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    };
+    $('inputFrameBottomWmColor')?.addEventListener('input', onWmColorPickerChange);
+    $('inputFrameBottomWmColor')?.addEventListener('change', onWmColorPickerChange);
+
+    document.querySelector('.frame-wm-color-quick')?.addEventListener('click', e => {
+      const btn = e.target.closest('button[data-wcolor]');
+      if (!btn) return;
+      const val = btn.dataset.wcolor;
+      if (val === 'auto') {
+        frameCustomBottomWmColorActive = false;
+        syncFormToFrameVariant();
+        const curV = state.currentFrameProject?.variants?.v1 || {};
+        const presetKey = $('frameBgPresetGrid')?.querySelector('.frame-bg-card.active')?.dataset.preset || curV.bgPreset || 'satin_blush';
+        const info = FRAME_PRESET_META[presetKey] || FRAME_PRESET_META.satin_blush;
+        const autoC = resolveAutoFrameColors(curV, info);
+        if ($('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = autoC.wmColor;
+      } else {
+        frameCustomBottomWmColorActive = true;
+        if ($('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = val;
+      }
+      syncFrameWmColorButtons();
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    function adjustFrameWmSize(delta) {
+      const inp = $('inputFrameWmSize');
+      if (!inp) return;
+      const min = parseInt(inp.min || '18', 10);
+      const max = parseInt(inp.max || '56', 10);
+      const next = Math.min(max, Math.max(min, (parseInt(inp.value || '29', 10) || 29) + delta));
+      inp.value = String(next);
+      if ($('lblFrameWmSize')) $('lblFrameWmSize').textContent = `${next}px`;
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    }
+
+    $('btnFrameWmSizeDec')?.addEventListener('click', () => adjustFrameWmSize(-2));
+    $('btnFrameWmSizeInc')?.addEventListener('click', () => adjustFrameWmSize(2));
+
+    // 7. Background Mode, Preset Swatches, Visual Custom BG Gallery & Hook Style Chips
+    $('frameHookStyleGrid')?.addEventListener('click', e => {
+      const chip = e.target.closest('.frame-hook-style-chip');
+      if (!chip || !chip.dataset.hstyle) return;
+      const nextStyle = chip.dataset.hstyle;
+      if ($('selectFrameHookFont')) $('selectFrameHookFont').value = nextStyle;
+      syncFrameHookStyleChips(nextStyle);
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    $('frameCustomBgGallery')?.addEventListener('click', async e => {
+      const delBtn = e.target.closest('.frame-bg-gallery-del[data-delbg]');
+      if (delBtn) {
+        e.stopPropagation();
+        const delRel = delBtn.dataset.delbg || '';
+        if (!delRel) return;
+        const cleanLabel = delRel.split('/').pop() || delRel;
+        const ok = await showConfirmDialog({
+          title: 'Hapus Foto Background?',
+          message: `Hapus <strong>${escapeHtml(cleanLabel)}</strong> secara permanen dari galeri Foto Sendiri?`,
+          confirmText: 'Hapus Foto',
+          isDanger: true,
+        });
+        if (!ok) return;
+
+        try {
+          const curImg = $('frameLiveBgImg');
+          if (curImg) curImg.removeAttribute('src');
+          const res = await fetch(`/api/public-files?file=${encodeURIComponent(delRel)}`, { method: 'DELETE' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Gagal menghapus foto background');
+
+          const v1 = state.currentFrameProject?.variants?.v1;
+          if ($('selectFrameCustomBg')?.value === delRel) {
+            $('selectFrameCustomBg').value = '';
+          }
+          if (v1 && v1.bgCustomSrc === delRel) {
+            v1.bgCustomSrc = '';
+          }
+
+          await loadFrameAssets(state.activeFrameProjectId);
+          populateFrameAssetSelectors();
+          syncFormToFrameVariant();
+          renderFrameLiveStage();
+          triggerFrameAutoSave();
+          showToast({ type: 'info', title: 'Foto Background Dihapus', message: `${cleanLabel} berhasil dihapus.` });
+        } catch (err) {
+          showToast({ type: 'error', title: 'Gagal Menghapus Foto', message: err.message });
+        }
+        return;
+      }
+
+      const item = e.target.closest('.frame-bg-gallery-item[data-bgsrc]');
+      if (!item) return;
+      const rel = item.dataset.bgsrc || '';
+      if ($('selectFrameCustomBg')) $('selectFrameCustomBg').value = rel;
+      renderFrameCustomBgGallery(rel);
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    $('frameCustomBgGallery')?.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.target.closest('.frame-bg-gallery-del')) return;
+      const item = e.target.closest('.frame-bg-gallery-item[data-bgsrc]');
+      if (!item) return;
+      e.preventDefault();
+      item.click();
+    });
+
+    $('frameBgModeSeg')?.addEventListener('click', e => {
+      const btn = e.target.closest('button[data-bgmode]');
+      if (!btn) return;
+      const mode = btn.dataset.bgmode;
+      $('frameBgModeSeg').querySelectorAll('button[data-bgmode]').forEach(b => b.classList.toggle('active', b === btn));
+      if ($('frameBgPresetGrid')) $('frameBgPresetGrid').style.display = mode === 'preset' ? 'grid' : 'none';
+      if ($('frameCustomBgBox')) $('frameCustomBgBox').style.display = mode === 'custom' ? 'block' : 'none';
+      syncFormToFrameVariant();
+      const curV = state.currentFrameProject?.variants?.v1 || {};
+      const presetKey = $('frameBgPresetGrid')?.querySelector('.frame-bg-card.active')?.dataset.preset || curV.bgPreset || 'satin_blush';
+      const info = FRAME_PRESET_META[presetKey] || FRAME_PRESET_META.satin_blush;
+      const autoC = resolveAutoFrameColors(curV, info);
+      if (!frameCustomHookColorActive && $('inputFrameHookColor')) $('inputFrameHookColor').value = autoC.hookColor;
+      if (!frameCustomBottomWmColorActive && $('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = autoC.wmColor;
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    $('frameBgPresetGrid')?.addEventListener('click', e => {
+      const card = e.target.closest('.frame-bg-card');
+      if (!card) return;
+      $('frameBgPresetGrid').querySelectorAll('.frame-bg-card').forEach(c => c.classList.toggle('active', c === card));
+      const info = FRAME_PRESET_META[card.dataset.preset] || FRAME_PRESET_META.satin_blush;
+      if (!frameCustomHookColorActive && $('inputFrameHookColor')) $('inputFrameHookColor').value = info.hookColor;
+      if (!frameCustomBottomWmColorActive && $('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = info.wmColor;
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    // 8. Instant 0ms Sync for All Inputs & Sliders inside #studioLeftFrame
+    const sliderLabels = [
+      ['inputFrameHookSize', 'lblFrameHookSize', v => `${v}px`],
+      ['inputFrameWmSize', 'lblFrameWmSize', v => `${v}px`],
+      ['inputFrameBgDim', 'lblFrameBgDim', v => `${v}%`],
+      ['inputFrameWidthPct', 'lblFrameWidthPct', v => `${v}%`],
+      ['inputFrameOffsetY', 'lblFrameOffsetY', v => `${Number(v) >= 0 ? '+' : ''}${v}px`],
+      ['inputFrameCenterWmOpacity', 'lblFrameCenterWmOpacity', v => `${v}%`],
+      ['inputFrameVideoVol', 'lblFrameVideoVol', v => `${v}%`],
+    ];
+    sliderLabels.forEach(([inpId, lblId, fmt]) => {
+      $(inpId)?.addEventListener('input', e => {
+        if ($(lblId)) $(lblId).textContent = fmt(e.target.value);
+      });
+    });
+
+    $('studioLeftFrame')?.addEventListener('input', e => {
+      if (e.target.id === 'inputFrameSocialUrl') {
+        syncFormToFrameVariant();
+        triggerFrameAutoSave();
+        return;
+      }
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    $('studioLeftFrame')?.addEventListener('change', e => {
+      if (e.target.id === 'selectFrameProject' || e.target.id === 'frameVideoUploadInput' || e.target.id === 'frameBgUploadInput') return;
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+    });
+
+    // 9. Live Preview Video Play/Pause, Scrubber, Loop Trim & Mute Controls
+    const liveVid = $('frameLiveVideo');
+    const liveStage = $('frameLiveStage');
+    const liveScrubber = $('frameLiveScrubber');
+    const liveTimeEl = $('frameLiveTime');
+
+    function formatShortTime(sec) {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${r < 10 ? '0' : ''}${r}`;
+    }
+
+    function syncFramePlayButtonUI() {
+      const isPlaying = Boolean(liveVid && liveVid.getAttribute('src') && !liveVid.paused);
+      const hasVideo = Boolean(liveVid && liveVid.getAttribute('src'));
+      if ($('lblFrameLivePlay')) $('lblFrameLivePlay').textContent = isPlaying ? 'Jeda' : 'Putar';
+      if ($('iconFrameLivePlay')) $('iconFrameLivePlay').setAttribute('href', isPlaying ? '#i-pause' : '#i-play');
+      if (liveStage) {
+        liveStage.classList.toggle('has-video', hasVideo);
+        liveStage.classList.toggle('is-paused', !isPlaying);
+      }
+    }
+
+    function syncFrameMuteButtonUI() {
+      const isMuted = liveVid ? liveVid.muted : true;
+      if ($('lblFrameLiveMute')) $('lblFrameLiveMute').textContent = isMuted ? 'Bisu' : 'Suara';
+      if ($('iconFrameLiveMute')) $('iconFrameLiveMute').setAttribute('href', isMuted ? '#i-volume-x' : '#i-volume');
+      if ($('btnFrameLiveMute')) $('btnFrameLiveMute').setAttribute('aria-pressed', isMuted ? 'false' : 'true');
+    }
+
+    function syncFrameTimelineUI() {
+      if (!liveVid) return;
+      const v = state.currentFrameProject?.variants?.[state.activeFrameVariantKey];
+      const startSec = Number(v?.startSec) || 0;
+      const rawDur = Number.isFinite(liveVid.duration) && liveVid.duration > 0 ? liveVid.duration : 0;
+      const endSec = (Number(v?.endSec) > startSec && (rawDur === 0 || Number(v?.endSec) <= rawDur))
+        ? Number(v.endSec)
+        : (rawDur || Number(v?.endSec) || 0);
+      const span = Math.max(0.1, endSec - startSec);
+      const curRel = Math.min(span, Math.max(0, (liveVid.currentTime || 0) - startSec));
+      if (liveScrubber) {
+        liveScrubber.max = String(span.toFixed(1));
+        liveScrubber.value = String(curRel.toFixed(1));
+      }
+      if (liveTimeEl) {
+        liveTimeEl.textContent = `${formatShortTime(curRel)} / ${formatShortTime(endSec > startSec ? span : rawDur)}`;
+      }
+    }
+
+    if (liveVid) {
+      liveVid.addEventListener('timeupdate', () => {
+        const v = state.currentFrameProject?.variants?.[state.activeFrameVariantKey];
+        if (v) {
+          const s = Number(v.startSec) || 0;
+          const end = Number(v.endSec) || 0;
+          if (end > s && liveVid.currentTime >= end) {
+            liveVid.currentTime = s;
+            liveVid.play().catch(() => { });
+          }
+        }
+        syncFrameTimelineUI();
+      });
+      liveVid.addEventListener('loadedmetadata', () => {
+        syncFramePlayButtonUI();
+        syncFrameMuteButtonUI();
+        syncFrameTimelineUI();
+      });
+      liveVid.addEventListener('play', syncFramePlayButtonUI);
+      liveVid.addEventListener('pause', syncFramePlayButtonUI);
+      liveVid.addEventListener('volumechange', syncFrameMuteButtonUI);
+      syncFramePlayButtonUI();
+      syncFrameMuteButtonUI();
+    }
+
+    liveScrubber?.addEventListener('input', () => {
+      if (!liveVid || !liveVid.getAttribute('src')) return;
+      const v = state.currentFrameProject?.variants?.[state.activeFrameVariantKey];
+      const startSec = Number(v?.startSec) || 0;
+      const offset = parseFloat(liveScrubber.value) || 0;
+      liveVid.currentTime = startSec + offset;
+      syncFrameTimelineUI();
+    });
+
+    function toggleFramePlayPause() {
+      if (!liveVid || !liveVid.getAttribute('src')) return;
+      if (liveVid.paused) liveVid.play().catch(() => { });
+      else liveVid.pause();
+    }
+
+    $('btnFrameLivePlay')?.addEventListener('click', toggleFramePlayPause);
+    liveStage?.addEventListener('click', toggleFramePlayPause);
+
+    $('btnFrameLiveMute')?.addEventListener('click', () => {
+      if (!liveVid) return;
+      liveVid.muted = !liveVid.muted;
+      syncFrameMuteButtonUI();
+    });
+
+    // 10. Generate Caption Template, Copy Caption, Save Cover JPG, & Trigger Render
+    $('btnGenerateFrameCaption')?.addEventListener('click', () => {
+      const capEl = $('inputFrameCaption');
+      if (!capEl) return;
+      const prodName = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || 'Produk Pilihan').trim();
+      const cat = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || 'Fashion').trim();
+      const spillNo = (state.currentFrameProject?.spillId || '[NO]').trim();
+      const catLower = cat.toLowerCase();
+      let hashtags = '#fashioninspo #hijabfashion #ootdfashion #viral #outfitoftheday';
+      let followLine = '* Follow untuk inspo outfit lainnya';
+      if (/skincare|beauty|makeup|kosmetik|parfum|body/i.test(catLower)) {
+        hashtags = '#skincareindonesia #beautyfinds #racunskincare #viral #rekomendasiskincare';
+        followLine = '* Follow untuk inspo beauty & skincare lainnya';
+      } else if (/home|rumah|dapur|elektronik|gadget|alat/i.test(catLower)) {
+        hashtags = '#homedecor #racunshopee #barangunik #viral #peralatanrumahtangga';
+        followLine = '* Follow untuk inspo barang rumah tangga lainnya';
+      }
+      capEl.value = [
+        `${prodName} - cek di keranjang atau klik link di bio (pilih No. ${spillNo}) ✨🛒`,
+        '',
+        `📎Kategori : ${cat}`,
+        '',
+        `📌Cara beli: klik link di bio -> pilih ${spillNo} -> checkout (atau buka link di browser). `,
+        `📍Komen "MAU" untuk minta link via DM.`,
+        '',
+        '(Sumber: seller) ',
+        '',
+        followLine,
+        '',
+        hashtags,
+      ].join('\n');
+      syncFormToFrameVariant();
+      triggerFrameAutoSave();
+      showToast({ type: 'success', title: 'Template Caption Diisi', message: 'Nomor [NO] akan otomatis terisi nomor Bio saat sinkronisasi.' });
+    });
+
+    $('btnCopyFrameCaption')?.addEventListener('click', async () => {
+      const txt = $('inputFrameCaption')?.value.trim() || '';
+      if (!txt) {
+        showToast({ type: 'info', title: 'Caption Kosong', message: 'Isi catatan caption terlebih dahulu.' });
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast({ type: 'success', title: 'Caption Tersalin', message: 'Siap ditempel saat upload TikTok / Instagram.' });
+      } catch (_) { }
+    });
+
+    $('btnFrameSaveCoverJpg')?.addEventListener('click', async () => {
+      if (!state.currentFrameProject) return;
+      syncFormToFrameVariant();
+      const btn = $('btnFrameSaveCoverJpg');
+      const orig = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `⏳ Merender Cover...`;
+      try {
+        const outName = $('inputFrameOutputName')?.value.trim() || state.currentFrameProject.name;
+        const res = await fetch('/api/render-cover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            productId: state.activeFrameProjectId,
+            productData: state.currentFrameProject,
+            variantKey: state.activeFrameVariantKey || 'v1',
+            customOutputName: outName,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || 'Gagal merender cover');
+        await loadVideos();
+        openCoverPreviewModal({ coverFile: data.coverFileName, videoName: `video-bingkai/${outName}.mp4` });
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal Render Cover', message: err.message });
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+      }
+    });
+
+    $('btnFrameStartRender')?.addEventListener('click', async () => {
+      if (state.isRendering) return;
+      syncFormToFrameVariant();
+      if (!state.currentFrameProject || !state.activeFrameProjectId) {
+        showToast({ type: 'warn', title: 'Pilih Proyek', message: 'Buat atau pilih proyek terlebih dahulu.' });
+        return;
+      }
+      const fv1 = state.currentFrameProject.variants?.v1 || {};
+      if (!fv1.videoSrc && !state.currentFrameProject.videoSource) {
+        showToast({ type: 'warn', title: 'Video Belum Dipilih', message: 'Tempel link TikTok/IG atau upload file MP4 terlebih dahulu.' });
+        return;
+      }
+      await saveCurrentFrameProjectNow({ silent: true });
+
+      const frameStartBtn = $('btnFrameStartRender');
+      const frameCancelBtn = $('btnFrameCancelInline');
+      const customOutputName = (state.currentFrameProject.name || 'Video Bingkai').trim();
+      const useGpu = Boolean(el.chkGpuRender?.checked);
+
+      try {
+        if (el.btnStartRender) el.btnStartRender.disabled = true;
+        if (el.btnCancelRender) el.btnCancelRender.style.display = 'inline-flex';
+        if (frameStartBtn) {
+          frameStartBtn.disabled = true;
+          frameStartBtn.innerHTML = `<span>⏳</span> <span>Menyiapkan Render...</span>`;
+        }
+        if (frameCancelBtn) frameCancelBtn.style.display = 'inline-flex';
+        if ($('frameResultCard')) $('frameResultCard').style.display = 'none';
+        if (el.renderStatusPill) {
+          el.renderStatusPill.textContent = 'Merender';
+          el.renderStatusPill.className = 'pill amber';
+        }
+        if (el.headerProgressStrip) {
+          el.headerProgressStrip.style.display = 'block';
+          if (el.headerProgressFill) el.headerProgressFill.style.width = '4%';
+        }
+
+        const res = await fetch('/api/render', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            productId: state.activeFrameProjectId,
+            productData: state.currentFrameProject,
+            target: 'v1',
+            fps: 30,
+            quality: 'balanced',
+            customOutputName,
+            useGpu,
+            autoRenderCover: false,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal memulai render');
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal Render', message: err.message });
+        if (el.btnStartRender) el.btnStartRender.disabled = false;
+        if (el.btnCancelRender) el.btnCancelRender.style.display = 'none';
+        if (frameStartBtn) {
+          frameStartBtn.disabled = false;
+          frameStartBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> <span>Render Video MP4</span>`;
+        }
+        if (frameCancelBtn) frameCancelBtn.style.display = 'none';
+        if (el.renderStatusPill) {
+          el.renderStatusPill.textContent = 'Gagal';
+          el.renderStatusPill.className = 'pill rose';
+        }
+        if (el.headerProgressStrip) el.headerProgressStrip.style.display = 'none';
+      }
+    });
+
+    $('btnFrameCancelInline')?.addEventListener('click', () => {
+      el.btnCancelRender?.click();
+    });
+
+    $('btnFrameSafeToggle')?.addEventListener('click', () => {
+      const stage = $('frameLiveStage');
+      const btn = $('btnFrameSafeToggle');
+      if (!stage || !btn) return;
+      const next = !stage.classList.contains('show-safe');
+      stage.classList.toggle('show-safe', next);
+      btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+    });
+
+    $('btnFrameResultDrive')?.addEventListener('click', () => {
+      const vName = $('btnFrameResultDrive')?.dataset.video;
+      if (vName) enqueueVideoForGDrive(vName);
+    });
+
+    window.addEventListener('resize', () => {
+      if (state.studioSubMode === 'frame') renderFrameLiveStage();
+    });
+
+    // 11. Pintasan Keyboard Produksi Cepat (Video Bingkai)
+    document.addEventListener('keydown', e => {
+      if (state.studioSubMode !== 'frame') return;
+      if (!$('tabStudio')?.classList.contains('active')) return;
+      const hasOpenModal = Array.from(document.querySelectorAll('.modal-backdrop')).some(
+        m => m.style.display === 'flex'
+      );
+      if (hasOpenModal) return;
+
+      const isMod = e.ctrlKey || e.metaKey;
+      const keyLower = String(e.key || '').toLowerCase();
+
+      if (isMod && !e.shiftKey && !e.altKey && keyLower === 'g') {
+        const btn = $('btnFrameGeminiHelper');
+        if (btn && !btn.disabled) {
+          e.preventDefault();
+          btn.click();
+        }
+        return;
+      }
+
+      if (isMod && !e.shiftKey && !e.altKey && e.key === 'Enter') {
+        const btn = $('btnFrameStartRender');
+        if (btn && !btn.disabled && !state.isRendering) {
+          e.preventDefault();
+          btn.click();
+        }
+        return;
+      }
+
+      if (!isMod && !e.altKey && (e.code === 'Space' || e.key === ' ')) {
+        const target = e.target instanceof Element ? e.target : null;
+        const isTyping = Boolean(target && (
+          (target.matches('input, textarea, select, [contenteditable="true"]') && target.type !== 'range') ||
+          target.closest('[contenteditable="true"]')
+        ));
+        const isInteractiveControl = Boolean(target && (
+          target.matches('button, a, summary, input[type="checkbox"], input[type="radio"], [role="button"], [role="tab"], [role="option"]') ||
+          target.closest('button, a, summary, .custom-select-wrap')
+        ));
+        if (isTyping || isInteractiveControl) return;
+        e.preventDefault();
+        toggleFramePlayPause();
+      }
+    });
+  }
+
   // -------------------------------------------------------------
   // Initialization
   // -------------------------------------------------------------
   async function init() {
     initAllCustomSelects();
+    initUiUxEnhancements();
     initLivePreview();
     initCapcutPicker();
     initWorkflowSubTabs();
@@ -9200,10 +12568,12 @@
     initSourceScrubber();
     initMonitorDrawer();
     initVideoMerger();
+    initFrameStudio();
     initBanks();
     await loadAppConfig();
     await loadAssets();
     await loadProductsList();
+    await loadFrameProjectsList();
     await loadVideos();
     try {
       const histRes = await fetch('/api/upload-history');
@@ -9229,9 +12599,178 @@
     initSSE();
     initAllCustomSelects();
 
+    try {
+      const savedSubMode = localStorage.getItem('studio.subMode');
+      if (savedSubMode === 'frame') {
+        switchStudioSubMode('frame');
+      }
+    } catch (_) { }
+
     const hash = window.location.hash.replace('#', '');
     if (['studio', 'subtitles', 'public', 'merger'].includes(hash)) {
       switchTab(hash);
+    }
+
+    // Import draft from affiliate-list-video (?importDraft=1&productName=...&videoUrl=...)
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get('importDraft') === '1') {
+        const productName = (qs.get('productName') || '').trim();
+        const videoUrl = (qs.get('videoUrl') || '').trim();
+        const rawShopeeUrl = (qs.get('shopeeUrl') || '').trim();
+        const shopeeParts = rawShopeeUrl.split(/\r?\n|\|/).map(s => s.trim()).filter(Boolean);
+        const shopeeUrl2 = (qs.get('shopeeUrl2') || '').trim() || shopeeParts[1] || '';
+        const shopeeUrl = [shopeeParts[0] || '', shopeeUrl2].filter(Boolean).join('\n');
+        const rawTokopediaUrl = (qs.get('tokopediaUrl') || '').trim();
+        const tokopediaParts = rawTokopediaUrl.split(/\r?\n|\|/).map(s => s.trim()).filter(Boolean);
+        const tokopediaUrl2 = (qs.get('tokopediaUrl2') || '').trim() || tokopediaParts[1] || '';
+        const tokopediaUrl = [tokopediaParts[0] || '', tokopediaUrl2].filter(Boolean).join('\n');
+        const thumbUrl = (qs.get('thumbUrl') || '').trim();
+        const shouldAutoDownload = qs.get('autoDownload') !== '0';
+
+        switchTab('studio');
+        switchStudioSubMode('frame');
+
+        if (productName || videoUrl) {
+          const baseName = productName || 'Draft Konten';
+          const slug = baseName
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, '-')
+            .replace(/-+/g, '-')
+            .replace(/^-|-$/g, '') || `draft-${Date.now()}`;
+
+          const baseWm = (state.defaultWatermark || '@spillbyna').split('|')[0].trim() || '@spillbyna';
+          const existing = (state.frameProjects || []).find(p => p.id === slug);
+          if (existing) {
+            const loaded = await fetch(`/api/frame-projects/${encodeURIComponent(slug)}`).then(r => r.ok ? r.json() : null).catch(() => null);
+            if (loaded) {
+              const updated = {
+                ...loaded,
+                studioMode: 'frame',
+                name: baseName || loaded.name,
+                socialUrl: videoUrl || loaded.socialUrl || '',
+                affiliateUrl: shopeeUrl || loaded.affiliateUrl || '',
+                secondaryAffiliateUrl: tokopediaUrl || loaded.secondaryAffiliateUrl || '',
+                productImageUrl: thumbUrl || loaded.productImageUrl || '',
+                variants: (loaded.variants && loaded.variants.v1) ? loaded.variants : {
+                  v1: {
+                    title: 'Variasi 1',
+                    videoSrc: loaded.videoSource || '',
+                    startSec: 0,
+                    endSec: 12,
+                    bgMode: 'preset',
+                    bgPreset: 'satin_blush',
+                    bgCustomSrc: '',
+                    bgDimOpacity: 0,
+                    hookText: '',
+                    hookFont: 'serif_editorial',
+                    hookColor: '',
+                    hookSize: 58,
+                    hookAnimation: 'soft_float',
+                    frameWidthPct: 85,
+                    frameAspect: '9_16',
+                    frameRadius: 0,
+                    frameBorder: 'none',
+                    frameShadow: 'soft',
+                    frameOffsetY: 24,
+                    bottomWatermark: baseWm,
+                    bottomWatermarkColor: '',
+                    centerWatermark: baseWm,
+                    centerWatermarkOpacity: 0.22,
+                    audioMode: 'original',
+                    videoVolume: 1,
+                    bgmTrack: '',
+                    tiktokCaption: '',
+                  },
+                },
+              };
+              await fetch(`/api/frame-projects/${encodeURIComponent(slug)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updated),
+              });
+            }
+          } else {
+            const newProj = {
+              id: slug,
+              studioMode: 'frame',
+              name: baseName,
+              customOutputName: '',
+              videoSource: '',
+              socialUrl: videoUrl,
+              affiliateUrl: shopeeUrl,
+              secondaryAffiliateUrl: tokopediaUrl,
+              productImageUrl: thumbUrl,
+              variants: {
+                v1: {
+                  title: 'Variasi 1',
+                  videoSrc: '',
+                  startSec: 0,
+                  endSec: 12,
+                  bgMode: 'preset',
+                  bgPreset: 'satin_blush',
+                  bgCustomSrc: '',
+                  bgDimOpacity: 0,
+                  hookText: '',
+                  hookFont: 'serif_editorial',
+                  hookColor: '',
+                  hookSize: 58,
+                  hookAnimation: 'soft_float',
+                  frameWidthPct: 85,
+                  frameAspect: '9_16',
+                  frameRadius: 0,
+                  frameBorder: 'none',
+                  frameShadow: 'soft',
+                  frameOffsetY: 24,
+                  bottomWatermark: baseWm,
+                  bottomWatermarkColor: '',
+                  centerWatermark: baseWm,
+                  centerWatermarkOpacity: 0.22,
+                  audioMode: 'original',
+                  videoVolume: 1,
+                  bgmTrack: '',
+                  tiktokCaption: '',
+                },
+              },
+            };
+            applyDefaultStyleToVariant(newProj.variants.v1);
+            await fetch(`/api/frame-projects/${encodeURIComponent(slug)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(newProj),
+            });
+          }
+
+          state.activeFrameProjectId = slug;
+          await loadFrameProjectsList({ preserveActive: true });
+          await selectFrameProjectById(slug);
+
+          const hasLocalVid = Boolean(
+            state.currentFrameProject?.variants?.v1?.videoSrc ||
+            state.currentFrameProject?.videoSource
+          );
+          if (shouldAutoDownload && videoUrl && !hasLocalVid) {
+            showToast({
+              type: 'success',
+              title: 'Draft Masuk ke Video Bingkai',
+              message: `${baseName} dimuat. Mengambil video otomatis...`,
+            });
+            setTimeout(() => {
+              $('btnDownloadSocialUrl')?.click();
+            }, 120);
+          } else {
+            showToast({
+              type: 'success',
+              title: 'Draft Masuk ke Video Bingkai',
+              message: `${baseName} siap diedit & di-render.`,
+            });
+          }
+        }
+
+        window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+      }
+    } catch (err) {
+      console.warn('[IMPORT DRAFT]', err);
     }
   }
 

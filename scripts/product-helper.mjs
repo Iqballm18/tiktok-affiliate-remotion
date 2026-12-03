@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PRODUCTS_DIR = path.join(ROOT_DIR, 'products');
+const FRAME_PROJECTS_DIR = path.join(ROOT_DIR, 'products-frame');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const CONFIG_PATH = path.join(ROOT_DIR, 'config.json');
 
@@ -27,8 +28,9 @@ export function getVideoDurationSec(filename) {
   }
 
   try {
-    const stdout = execSync(
-      `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${filePath}"`,
+    const stdout = execFileSync(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath],
       { stdio: ['pipe', 'pipe', 'ignore'], timeout: 3000 }
     ).toString().trim();
     const sec = parseFloat(stdout);
@@ -64,6 +66,33 @@ export function loadConfig() {
  * List all available products in products/ directory
  * Diurutkan berdasarkan waktu modifikasi terbaru (file baru otomatis di paling atas).
  */
+function resolveCreatedMs(data, stat) {
+  if (typeof data?.createdAt === 'number' && Number.isFinite(data.createdAt) && data.createdAt > 0) {
+    return data.createdAt;
+  }
+  if (typeof data?.createdAt === 'string' && data.createdAt.trim()) {
+    const parsed = Date.parse(data.createdAt);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  if (Number.isFinite(stat?.birthtimeMs) && stat.birthtimeMs > 0) return stat.birthtimeMs;
+  if (Number.isFinite(stat?.ctimeMs) && stat.ctimeMs > 0) return stat.ctimeMs;
+  return stat?.mtimeMs || 0;
+}
+
+function resolvePreservedCreatedAt(filePath, incomingCreatedAt) {
+  if (incomingCreatedAt) return incomingCreatedAt;
+  if (fs.existsSync(filePath)) {
+    try {
+      const existing = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (existing?.createdAt) return existing.createdAt;
+      const st = fs.statSync(filePath);
+      const ms = resolveCreatedMs(existing, st);
+      if (ms > 0) return new Date(ms).toISOString();
+    } catch (_) { }
+  }
+  return new Date().toISOString();
+}
+
 export function listProducts() {
   if (!fs.existsSync(PRODUCTS_DIR)) {
     fs.mkdirSync(PRODUCTS_DIR, { recursive: true });
@@ -79,6 +108,7 @@ export function listProducts() {
       // Selalu gunakan base nama file sebagai ID kanonik untuk mencegah mismatch loadProduct
       const fileId = path.basename(f, '.json');
       const id = fileId;
+      const createdAtMs = resolveCreatedMs(data, stat);
       products.push({
         id,
         filename: f,
@@ -86,14 +116,15 @@ export function listProducts() {
         videoSource: data.videoSource || '',
         variantKeys: Object.keys(data.variants || {}),
         variantsCount: Object.keys(data.variants || {}).length,
+        createdAtMs,
         mtime: stat.mtimeMs,
       });
     } catch (e) {
       console.warn(`[WARN] Gagal membaca produk ${f}:`, e.message);
     }
   }
-  // Sort descending: file produk paling baru ditambahkan/dimodifikasi ada di awal
-  products.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+  // Sort ascending berdasarkan waktu pembuatan: konten terlama di awal (01), konten baru di akhir
+  products.sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0) || (a.mtime || 0) - (b.mtime || 0) || a.id.localeCompare(b.id));
   return products;
 }
 
@@ -149,6 +180,7 @@ export function saveProduct(id, productData) {
   const safeId = (id || productData.id || 'product').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
   productData.id = safeId;
   const filePath = path.join(PRODUCTS_DIR, `${safeId}.json`);
+  productData.createdAt = resolvePreservedCreatedAt(filePath, productData.createdAt);
   fs.writeFileSync(filePath, JSON.stringify(productData, null, 2), 'utf8');
   return { id: safeId, filePath };
 }
@@ -157,13 +189,18 @@ export function saveProduct(id, productData) {
  * Delete product JSON and optionally its associated public folder (products/<id>)
  */
 export function deleteProduct(id, deleteAssets = false) {
-  const safeId = path.basename(id, '.json').toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-  const filePath = path.join(PRODUCTS_DIR, `${safeId}.json`);
+  const rawBase = path.basename(String(id || ''), '.json');
+  const safeId = rawBase.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+  const exactPath = path.join(PRODUCTS_DIR, `${rawBase}.json`);
+  const safePath = path.join(PRODUCTS_DIR, `${safeId}.json`);
   let deletedFile = false;
   let deletedAssets = false;
 
-  if (fs.existsSync(filePath)) {
-    fs.unlinkSync(filePath);
+  if (rawBase && !rawBase.includes('..') && fs.existsSync(exactPath)) {
+    fs.unlinkSync(exactPath);
+    deletedFile = true;
+  } else if (fs.existsSync(safePath)) {
+    fs.unlinkSync(safePath);
     deletedFile = true;
   }
 
@@ -190,9 +227,11 @@ export function resolveVariantProps(product, variantKey = 'v1', options = {}) {
 
   // Clone to avoid mutating original
   const props = JSON.parse(JSON.stringify(variant));
+  if (props.hookTransition === 'glitch_stamp') props.hookTransition = 'glitch';
+  if (props.clipTransition === 'glitch_stamp') props.clipTransition = 'glitch';
 
-  // Merge default watermark if absent
-  if (!props.watermarkText) {
+  // Merge default watermark only when not explicitly set (allow empty string "")
+  if (props.watermarkText === undefined) {
     props.watermarkText = config.defaultWatermark || '@spillbyna | @inanikmatul01';
   }
   if (!props.watermarkPosition) {
@@ -206,9 +245,13 @@ export function resolveVariantProps(product, variantKey = 'v1', options = {}) {
     if (fs.existsSync(directPath)) return { relative: filename.replace(/\\/g, '/'), full: directPath };
     const baseName = path.basename(filename);
     if (product?.id) {
-      const prodRel = `products/${product.id}/${baseName}`;
-      const prodPath = path.join(PUBLIC_DIR, prodRel);
-      if (fs.existsSync(prodPath)) return { relative: prodRel, full: prodPath };
+      const candidateIds = [product.id, String(product.id).toLowerCase().replace(/[^a-z0-9_-]/g, '-')];
+      for (const cid of candidateIds) {
+        if (!cid) continue;
+        const prodRel = `products/${cid}/${baseName}`;
+        const prodPath = path.join(PUBLIC_DIR, prodRel);
+        if (fs.existsSync(prodPath)) return { relative: prodRel, full: prodPath };
+      }
     }
     const rootPath = path.join(PUBLIC_DIR, baseName);
     if (fs.existsSync(rootPath)) return { relative: baseName, full: rootPath };
@@ -266,14 +309,19 @@ export function resolveVariantProps(product, variantKey = 'v1', options = {}) {
       props.voiceOver = '';
     }
   }
-  if (!props.voiceOver && product?.id) {
-    const prodDir = path.join(PUBLIC_DIR, 'products', product.id);
+  if (variant.voiceOver === undefined && !props.voiceOver && product?.id) {
+    const safeProdId = String(product.id).toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    const prodDir = fs.existsSync(path.join(PUBLIC_DIR, 'products', product.id))
+      ? path.join(PUBLIC_DIR, 'products', product.id)
+      : path.join(PUBLIC_DIR, 'products', safeProdId);
+    const relFolder = path.basename(prodDir);
     if (fs.existsSync(prodDir)) {
       try {
         const audioFiles = fs.readdirSync(prodDir).filter(f => /\.(mp3|wav|m4a|aac)$/i.test(f));
-        const matchedVo = audioFiles.find(f => f.toLowerCase().includes(variantKey.toLowerCase())) || audioFiles[0];
+        const vLower = variantKey.toLowerCase();
+        const matchedVo = audioFiles.find(f => f.toLowerCase().includes(vLower)) || (audioFiles.length === 1 && vLower === 'v1' ? audioFiles[0] : null);
         if (matchedVo) {
-          props.voiceOver = `products/${product.id}/${matchedVo}`;
+          props.voiceOver = `products/${relFolder}/${matchedVo}`;
         }
       } catch (_) { }
     }
@@ -300,7 +348,7 @@ export function resolveVariantProps(product, variantKey = 'v1', options = {}) {
     }
   }
 
-  // Resolve Background Music (BGM)
+  // Resolve Background Music (BGM) - hormati pilihan tanpa BGM jika dikosongkan eksplisit ("")
   if (props.bgmTrack) {
     const bgmResolved = resolvePublicPath(props.bgmTrack);
     if (!bgmResolved) {
@@ -309,20 +357,13 @@ export function resolveVariantProps(product, variantKey = 'v1', options = {}) {
     } else {
       props.bgmTrack = bgmResolved.relative;
     }
-  } else if (config.defaultBgmTrack) {
+  } else if (variant.bgmTrack === undefined && config.defaultBgmTrack) {
     const defaultBgm = resolvePublicPath(config.defaultBgmTrack);
     if (defaultBgm) {
       props.bgmTrack = defaultBgm.relative;
     }
-  } else if (fs.existsSync(path.join(PUBLIC_DIR, 'bgm.mp3'))) {
-    props.bgmTrack = 'bgm.mp3';
-  } else if (fs.existsSync(path.join(PUBLIC_DIR, 'bgm'))) {
-    try {
-      const bgmFiles = fs.readdirSync(path.join(PUBLIC_DIR, 'bgm')).filter(f => /\.(mp3|wav|m4a|aac)$/i.test(f));
-      if (bgmFiles.length > 0) {
-        props.bgmTrack = `bgm/${bgmFiles[0]}`;
-      }
-    } catch { }
+  } else {
+    delete props.bgmTrack;
   }
   if (props.bgmTrack && props.bgmVolume === undefined) {
     props.bgmVolume = config.defaultBgmVolume ?? 0.12;
@@ -346,7 +387,11 @@ export function resolveVariantProps(product, variantKey = 'v1', options = {}) {
   if (config.autoFitVoiceOver !== false && props.voiceOverCaptions && props.voiceOverCaptions.length > 0) {
     const lastWord = props.voiceOverCaptions[props.voiceOverCaptions.length - 1];
     if (lastWord && lastWord.endMs) {
-      const voEndSec = (lastWord.endMs / 1000) + (props.voiceOverDelaySec || 0);
+      const hookSpanSec = props.clips[0] ? Math.max(0, props.clips[0].endSec - props.clips[0].startSec) : 0;
+      const effectiveVoDelay = (props.voiceOverDelaySec !== undefined && props.voiceOverDelaySec > 0)
+        ? props.voiceOverDelaySec
+        : (props.unmuteHook ? hookSpanSec : (props.voiceOverDelaySec || 0));
+      const voEndSec = (lastWord.endMs / 1000) + effectiveVoDelay;
       const currentTotalSec = props.clips.reduce((acc, c) => acc + Math.max(0, c.endSec - c.startSec), 0);
 
       // Konfigurasi buffer napas ending (default 1.4s) & ambang batas dead air (default 2.5s)
@@ -390,8 +435,19 @@ export function resolveVariantProps(product, variantKey = 'v1', options = {}) {
     }
   }
 
-  // Resolve Cover Image if specified
-  if (props.coverImage) {
+  // Resolve Before/After optional source video
+  if (props.beforeAfter?.beforeSrc) {
+    const baResolved = resolvePublicPath(props.beforeAfter.beforeSrc);
+    if (baResolved) {
+      props.beforeAfter.beforeSrc = baResolved.relative;
+    } else {
+      console.warn(`[WARNING] File video Before '${props.beforeAfter.beforeSrc}' tidak ditemukan! Menggunakan video klip aktif.`);
+      delete props.beforeAfter.beforeSrc;
+    }
+  }
+
+  // Resolve Cover Image if specified (pertahankan nilai khusus '__none__' untuk latar tanpa video)
+  if (props.coverImage && props.coverImage !== '__none__') {
     const coverImgResolved = resolvePublicPath(props.coverImage);
     if (!coverImgResolved) {
       console.warn(`[WARNING] File gambar cover public/${props.coverImage} tidak ditemukan! Beralih ke frame video.`);
@@ -530,5 +586,293 @@ export function validateProduct(productData) {
     valid: errors.length === 0,
     errors,
     warnings,
+  };
+}
+
+// ============================================================================
+// STUDIO MODE 2: BINGKAI ESTETIK (REPOST TIKTOK / IG + HOOK + WATERMARK)
+// Disimpan terpisah di products-frame/ agar tidak mencemari produk 4 babak
+// ============================================================================
+
+export function createDefaultFrameProject(overrides = {}) {
+  const cfg = loadConfig();
+  const rawDefaultWm = String(cfg.defaultWatermark || '@spillbyna').split('|')[0].trim() || '@spillbyna';
+  const sampleVideo = overrides.videoSource || '';
+
+  return {
+    id: overrides.id || 'proyek-bingkai-baru',
+    studioMode: 'frame',
+    name: overrides.name || 'Proyek Bingkai Baru',
+    customOutputName: overrides.customOutputName || '',
+    videoSource: sampleVideo,
+    socialUrl: '',
+    variants: {
+      v1: {
+        videoSrc: sampleVideo,
+        startSec: 0,
+        endSec: 12,
+        bgMode: 'preset',
+        bgPreset: 'satin_blush',
+        bgCustomSrc: '',
+        bgDimOpacity: 0,
+        hookText: '',
+        hookFont: 'serif_editorial',
+        hookColor: '',
+        hookSize: 58,
+        hookAnimation: 'static',
+        frameWidthPct: 85,
+        frameAspect: '9_16',
+        frameRadius: 0,
+        frameBorder: 'none',
+        frameShadow: 'soft',
+        frameOffsetY: 24,
+        bottomWatermark: rawDefaultWm,
+        bottomWatermarkColor: '',
+        bottomWatermarkSize: 29,
+        centerWatermark: rawDefaultWm,
+        centerWatermarkOpacity: 0.22,
+        audioMode: 'original',
+        videoVolume: 1,
+        bgmTrack: '',
+        bgmVolume: 0.25,
+        tiktokCaption: '',
+      },
+    },
+    ...overrides,
+  };
+}
+
+export function listFrameProjects() {
+  if (!fs.existsSync(FRAME_PROJECTS_DIR)) {
+    fs.mkdirSync(FRAME_PROJECTS_DIR, { recursive: true });
+  }
+  let files = fs.readdirSync(FRAME_PROJECTS_DIR).filter(f => f.endsWith('.json'));
+  if (files.length === 0) {
+    const starter = createDefaultFrameProject();
+    saveFrameProject(starter.id, starter);
+    files = fs.readdirSync(FRAME_PROJECTS_DIR).filter(f => f.endsWith('.json'));
+  }
+
+  const list = [];
+  for (const f of files) {
+    try {
+      const fullPath = path.join(FRAME_PROJECTS_DIR, f);
+      const stat = fs.statSync(fullPath);
+      const data = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+      const id = path.basename(f, '.json');
+      list.push({
+        id,
+        filename: f,
+        studioMode: 'frame',
+        name: data.name || id,
+        videoSource: data.videoSource || data.variants?.v1?.videoSrc || '',
+        variantKeys: Object.keys(data.variants || { v1: {}, v2: {} }),
+        createdAtMs: resolveCreatedMs(data, stat),
+        mtime: stat.mtimeMs,
+      });
+    } catch (e) {
+      console.warn(`[WARN] Gagal membaca proyek bingkai ${f}:`, e.message);
+    }
+  }
+  list.sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0) || (a.mtime || 0) - (b.mtime || 0) || a.id.localeCompare(b.id));
+  return list;
+}
+
+export function loadFrameProject(idOrPath) {
+  if (!fs.existsSync(FRAME_PROJECTS_DIR)) {
+    fs.mkdirSync(FRAME_PROJECTS_DIR, { recursive: true });
+  }
+  let targetPath = String(idOrPath || '');
+  if (!targetPath.endsWith('.json')) {
+    targetPath = path.join(FRAME_PROJECTS_DIR, `${targetPath}.json`);
+  }
+  if (!path.isAbsolute(targetPath) && !fs.existsSync(targetPath)) {
+    targetPath = path.join(FRAME_PROJECTS_DIR, path.basename(targetPath));
+  }
+  if (!fs.existsSync(targetPath)) {
+    const files = fs.readdirSync(FRAME_PROJECTS_DIR).filter(f => f.endsWith('.json'));
+    const lower = path.basename(String(idOrPath || ''), '.json').toLowerCase();
+    const matched = files.find(f => path.basename(f, '.json').toLowerCase() === lower);
+    if (matched) {
+      targetPath = path.join(FRAME_PROJECTS_DIR, matched);
+    }
+  }
+  if (!fs.existsSync(targetPath)) {
+    throw new Error(`Proyek bingkai tidak ditemukan: ${idOrPath}`);
+  }
+  const data = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
+  data.id = path.basename(targetPath, '.json');
+  data.studioMode = 'frame';
+  return data;
+}
+
+export function saveFrameProject(id, projectData) {
+  if (!fs.existsSync(FRAME_PROJECTS_DIR)) {
+    fs.mkdirSync(FRAME_PROJECTS_DIR, { recursive: true });
+  }
+  const safeId = String(id || projectData?.id || 'bingkai-produk')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '') || 'bingkai-produk';
+  const filePath = path.join(FRAME_PROJECTS_DIR, `${safeId}.json`);
+  const payload = {
+    ...projectData,
+    id: safeId,
+    studioMode: 'frame',
+    createdAt: resolvePreservedCreatedAt(filePath, projectData?.createdAt),
+  };
+  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf8');
+  return { id: safeId, filePath };
+}
+
+export function deleteFrameProject(id, deleteAssets = false) {
+  const rawBase = path.basename(String(id || ''), '.json');
+  const safeId = rawBase.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+  const exactPath = path.join(FRAME_PROJECTS_DIR, `${rawBase}.json`);
+  const safePath = path.join(FRAME_PROJECTS_DIR, `${safeId}.json`);
+  let deletedFile = false;
+  let deletedAssets = false;
+
+  if (rawBase && !rawBase.includes('..') && fs.existsSync(exactPath)) {
+    fs.unlinkSync(exactPath);
+    deletedFile = true;
+  } else if (fs.existsSync(safePath)) {
+    fs.unlinkSync(safePath);
+    deletedFile = true;
+  }
+
+  if (deleteAssets && safeId) {
+    const projAssetsDir = path.join(PUBLIC_DIR, 'frame-studio', safeId);
+    if (fs.existsSync(projAssetsDir)) {
+      fs.rmSync(projAssetsDir, { recursive: true, force: true });
+      deletedAssets = true;
+    }
+  }
+  return { success: true, id: safeId, deletedFile, deletedAssets };
+}
+
+export function resolveFrameVariantProps(project, variantKey = 'v1', options = {}) {
+  const config = loadConfig();
+  const rawVariant = project?.variants?.[variantKey] || project?.variants?.v1;
+  if (!rawVariant) {
+    throw new Error(`Varian '${variantKey}' tidak ditemukan pada proyek bingkai '${project?.name || project?.id}'`);
+  }
+
+  const props = JSON.parse(JSON.stringify(rawVariant));
+
+  const resolvePublicAsset = (filename) => {
+    if (!filename) return null;
+    const cleanRel = String(filename).replace(/\\/g, '/').replace(/^\/+/, '');
+    const directPath = path.join(PUBLIC_DIR, cleanRel);
+    if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
+      return { relative: cleanRel, full: directPath };
+    }
+    const baseName = path.basename(cleanRel);
+    if (project?.id) {
+      const safePid = String(project.id).toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+      const perProjRel = `frame-studio/${safePid}/${baseName}`;
+      const perProjPath = path.join(PUBLIC_DIR, perProjRel);
+      if (fs.existsSync(perProjPath) && fs.statSync(perProjPath).isFile()) {
+        return { relative: perProjRel, full: perProjPath };
+      }
+    }
+    const frameStudioRel = `frame-studio/${baseName}`;
+    const frameStudioPath = path.join(PUBLIC_DIR, frameStudioRel);
+    if (fs.existsSync(frameStudioPath) && fs.statSync(frameStudioPath).isFile()) {
+      return { relative: frameStudioRel, full: frameStudioPath };
+    }
+    const rootPath = path.join(PUBLIC_DIR, baseName);
+    if (fs.existsSync(rootPath) && fs.statSync(rootPath).isFile()) {
+      return { relative: baseName, full: rootPath };
+    }
+    return null;
+  };
+
+  const rawVideoTarget = props.videoSrc || project?.videoSource || '';
+  const resolvedVid = resolvePublicAsset(rawVideoTarget);
+  const exists = Boolean(resolvedVid);
+  props.videoSrc = exists ? resolvedVid.relative : '';
+  props.isPlaceholder = !exists;
+
+  let startSec = Math.max(0, Number(props.startSec) || 0);
+  let endSec = Number(props.endSec) || 0;
+
+  if (exists) {
+    const vidDur = getVideoDurationSec(resolvedVid.relative);
+    if (vidDur && vidDur > 0) {
+      const roundedDur = Math.round(vidDur * 10) / 10;
+      if (startSec >= roundedDur) {
+        startSec = 0;
+      }
+      if (!endSec || endSec <= startSec || endSec > roundedDur) {
+        endSec = roundedDur;
+      }
+    } else if (!endSec || endSec <= startSec) {
+      endSec = startSec + 12;
+    }
+  } else if (!endSec || endSec <= startSec) {
+    endSec = startSec + 12;
+  }
+
+  props.startSec = Math.round(startSec * 10) / 10;
+  props.endSec = Math.round(endSec * 10) / 10;
+
+  // Petakan preset tekstur foto asli di public/backgrounds/<preset>.jpg bila tersedia
+  const presetKey = props.bgPreset || 'satin_blush';
+  const candidatePresetRel = `backgrounds/${presetKey}.jpg`;
+  if (fs.existsSync(path.join(PUBLIC_DIR, candidatePresetRel))) {
+    props.bgPresetImageSrc = candidatePresetRel;
+  } else {
+    delete props.bgPresetImageSrc;
+  }
+
+  // Validasi custom background image/video
+  if (props.bgMode === 'custom_image' || props.bgMode === 'custom_video') {
+    const resolvedCustomBg = resolvePublicAsset(props.bgCustomSrc);
+    if (resolvedCustomBg) {
+      props.bgCustomSrc = resolvedCustomBg.relative;
+    } else {
+      console.warn(`[FRAME STUDIO] Background kustom '${props.bgCustomSrc}' tidak ditemukan, kembali ke preset.`);
+      props.bgMode = 'preset';
+      delete props.bgCustomSrc;
+    }
+  } else {
+    delete props.bgCustomSrc;
+  }
+
+  // Validasi BGM opsional
+  if (props.bgmTrack) {
+    const resolvedBgm = resolvePublicAsset(props.bgmTrack);
+    if (resolvedBgm) {
+      props.bgmTrack = resolvedBgm.relative;
+    } else {
+      delete props.bgmTrack;
+    }
+  } else {
+    delete props.bgmTrack;
+  }
+
+  // Hapus properti metadata non-schema sebelum masuk ke Remotion
+  delete props.title;
+  delete props.tiktokCaption;
+
+  const fps = options.fps ? parseInt(options.fps, 10) : (config.defaultFps || 60);
+  props.fps = fps;
+  if (options.renderMode) {
+    props.renderMode = options.renderMode;
+  }
+
+  const totalClipsSec = Math.max(1, props.endSec - props.startSec);
+  const durationInFrames = options.renderMode === 'cover'
+    ? 1
+    : Math.max(1, Math.round(totalClipsSec * fps));
+
+  return {
+    compositionId: 'FrameAffiliate',
+    props,
+    totalClipsSec,
+    durationInFrames,
+    fps,
   };
 }

@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
-    href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wdth,wght@0,75..100,400..700;1,75..100,400..700&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,600;0,6..96,700;1,6..96,600&family=Caveat:wght@600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600;1,700&family=DM+Serif+Display:ital@0;1&family=Dancing+Script:wght@600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:ital,wdth,wght@0,75..100,400..700;1,75..100,400..700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet">
   <link rel="stylesheet" href="/app.css">
 </head>
@@ -72,6 +72,10 @@
     <symbol id="i-play" viewBox="0 0 24 24"><!-- @license lucide-static v1.70.0 - ISC -->
       <path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />
     </symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><!-- @license lucide-static v1.70.0 - ISC -->
+      <rect x="6" y="4" width="4" height="16" rx="1" />
+      <rect x="14" y="4" width="4" height="16" rx="1" />
+    </symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><!-- @license lucide-static v1.70.0 - ISC -->
       <path d="M12 3v12" />
       <path d="m17 8-5-5-5 5" />
@@ -120,6 +124,12 @@
         d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" />
       <path d="M16 9a5 5 0 0 1 0 6" />
       <path d="M19.364 18.364a9 9 0 0 0 0-12.728" />
+    </symbol>
+    <symbol id="i-volume-x" viewBox="0 0 24 24"><!-- @license lucide-static v1.70.0 - ISC -->
+      <path
+        d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" />
+      <line x1="22" x2="16" y1="9" y2="15" />
+      <line x1="16" x2="22" y1="9" y2="15" />
     </symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><!-- @license lucide-static v1.70.0 - ISC -->
       <circle cx="12" cy="12" r="10" />
@@ -255,25 +265,38 @@
 
       <div class="header-right">
         <span class="pill emerald status-dot" id="renderStatusPill">Siap</span>
-        <button class="btn small" id="btnOpenGDriveModal" type="button" title="Buka atau atur link folder Google Drive">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
-          </svg>
-          <span>Link GDrive</span>
-        </button>
-        <button class="btn small" id="btnCleanupTemp" type="button"
-          title="Bersihkan file cache/temp Remotion yang menumpuk di folder temporary sistem">
-          <svg class="ic" aria-hidden="true">
-            <use href="#i-trash"></use>
-          </svg> Bersihkan Temp
-        </button>
-        <button class="btn small" id="btnOpenBatchModal" title="Antrean Render Multi-Produk sekaligus">
+        <div class="header-tools-wrap" id="headerToolsWrap">
+          <button class="btn small" id="btnToggleHeaderTools" type="button" aria-haspopup="menu" aria-expanded="false"
+            title="Pengaturan Google Drive dan pembersihan cache">
+            <svg class="ic" aria-hidden="true">
+              <use href="#i-folder"></use>
+            </svg>
+            <span>Utilitas</span>
+          </button>
+          <div class="header-tools-menu" id="headerToolsMenu" role="menu">
+            <button class="btn small header-tools-item" id="btnOpenGDriveModal" type="button" role="menuitem"
+              title="Buka atau atur link folder Google Drive">
+              <svg class="ic" aria-hidden="true">
+                <use href="#i-cloud"></use>
+              </svg>
+              <span>Pengaturan Link GDrive</span>
+            </button>
+            <button class="btn small header-tools-item" id="btnCleanupTemp" type="button" role="menuitem"
+              title="Bersihkan file cache/temp Remotion yang menumpuk di folder temporary sistem">
+              <svg class="ic" aria-hidden="true">
+                <use href="#i-trash"></use>
+              </svg>
+              <span>Bersihkan Cache Temp</span>
+            </button>
+          </div>
+        </div>
+        <button class="btn small" id="btnOpenBatchModal" type="button" title="Antrean Render Multi-Produk sekaligus">
           <svg class="ic" aria-hidden="true">
             <use href="#i-layers"></use>
           </svg> Antrean Batch
         </button>
-        <button class="btn small primary" id="btnStartRender">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+        <button class="btn small primary" id="btnStartRender" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
             <polygon points="5 3 19 12 5 21 5 3"></polygon>
           </svg>
           Mulai Render Video
@@ -292,19 +315,34 @@
       <!-- ========================================================= -->
       <!-- TAB 1: STUDIO PRODUKSI (Product Config, Form, Player, SSE) -->
       <!-- ========================================================= -->
-      <section class="tab-view active" id="tabStudio">
+      <section class="tab-view active" id="tabStudio" data-submode="storyboard">
+        <!-- Pemilih 2 Menu di dalam Studio Produksi (Ringkas & Jelas) -->
+        <div class="studio-submode-bar" id="studioSubModeBar" role="tablist" aria-label="Pilih jenis video">
+          <button type="button" class="studio-submode-btn active" data-studio-mode="storyboard" role="tab" aria-selected="true">
+            <svg class="ic" aria-hidden="true"><use href="#i-film"></use></svg>
+            <span>Video Review (4 Babak &amp; VO)</span>
+          </button>
+          <button type="button" class="studio-submode-btn" data-studio-mode="frame" role="tab" aria-selected="false">
+            <svg class="ic" aria-hidden="true"><use href="#i-frame"></use></svg>
+            <span>Video Bingkai (TikTok / IG)</span>
+          </button>
+        </div>
+
         <div class="studio-grid">
 
           <!-- Left Column: Product Settings & Realtime Console -->
           <div style="display: flex; flex-direction: column; gap: var(--gap);">
 
+            <div id="studioLeftStoryboard" style="display: flex; flex-direction: column; gap: var(--gap);">
             <!-- Panel 1: Konfigurasi Produk & Judul Video Output -->
             <section class="studio-panel">
               <div class="panel-header product-header">
                 <div class="panel-title-group">
                   <h2 class="panel-title">Pilih &amp; Konfigurasi Produk</h2>
-                  <p class="panel-sub" id="activeProductBreadcrumb" title="Memuat data produk...">Memuat data produk...
-                  </p>
+                  <div class="product-sub-row">
+                    <p class="panel-sub" id="activeProductBreadcrumb" title="Memuat data produk...">Memuat data produk...</p>
+                    <span class="save-status-pill" id="saveStatusPill" role="status" aria-live="polite">Tersimpan otomatis</span>
+                  </div>
                 </div>
                 <div class="panel-actions">
                   <button class="btn small" id="btnOpenImportModal" type="button"
@@ -313,7 +351,7 @@
                       <use href="#i-download"></use>
                     </svg> Import JSON
                   </button>
-                  <button class="btn small" id="btnRefreshProducts" type="button"
+                  <button class="btn small icon-only" id="btnRefreshProducts" type="button" aria-label="Muat ulang daftar produk"
                     title="Muat ulang daftar file JSON di folder products/"><svg class="ic" aria-hidden="true">
                       <use href="#i-refresh"></use>
                     </svg></button>
@@ -325,10 +363,10 @@
                     title="Hapus produk yang aktif saat ini"><svg class="ic" aria-hidden="true">
                       <use href="#i-trash"></use>
                     </svg> Hapus</button>
-                  <button class="btn small primary" id="btnSaveProduct" type="button"
-                    title="Simpan perubahan produk ke file JSON"><svg class="ic" aria-hidden="true">
+                  <button class="btn small" id="btnSaveProduct" type="button"
+                    title="Simpan paksa perubahan produk ke file JSON (Ctrl+S)"><svg class="ic" aria-hidden="true">
                       <use href="#i-save"></use>
-                    </svg> Simpan Produk</button>
+                    </svg> Simpan</button>
                 </div>
               </div>
 
@@ -353,12 +391,21 @@
                 <div class="form-group">
                   <label class="form-label" for="selectProductVideo">
                     <span>File Video Utama Produk (public/)</span>
-                    <span style="font-size: 11px; color: var(--text-faint);">Default untuk semua babak (bisa diganti per
-                      babak di Storyboard)</span>
+                    <span class="form-hint">Default semua babak (bisa diganti per babak di Storyboard)</span>
                   </label>
-                  <select class="input" id="selectProductVideo">
-                    <!-- Populated dynamically from public/*.mp4 -->
-                  </select>
+                  <div class="input-with-action">
+                    <select class="input" id="selectProductVideo">
+                      <!-- Populated dynamically from public/*.mp4 -->
+                    </select>
+                    <button class="btn small" id="btnQuickUploadVideo" type="button"
+                      title="Unggah file video mentah langsung ke folder produk ini">
+                      <svg class="ic" aria-hidden="true">
+                        <use href="#i-upload"></use>
+                      </svg> Unggah Video
+                    </button>
+                    <input type="file" id="quickVideoUploadInput"
+                      accept="video/mp4,video/quicktime,video/webm,video/x-matroska" style="display: none;">
+                  </div>
                 </div>
               </form>
             </section>
@@ -418,41 +465,49 @@
                 <!-- Dedicated Voice Over & Audio Section for Active Variant -->
                 <div class="audio-card">
                   <div class="audio-card-grid">
-                    <!-- Col 1: Voice Over File -->
-                    <div class="form-group" style="margin: 0;">
-                      <div
-                        style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
-                        <label class="form-label" for="selectVoiceOver" style="margin: 0;">
-                          <span id="labelVoiceOver" style="font-weight: 600; color: #fff;">Voice over untuk Versi 1
-                            (V1)</span>
+                    <!-- Row 1 (Full Width): Voice Over File -->
+                    <div class="form-group audio-vo-block" style="margin: 0;">
+                      <div class="audio-field-head">
+                        <label class="form-label audio-field-label" for="selectVoiceOver">
+                          <span id="labelVoiceOver">Voice over untuk Versi 1 (V1)</span>
                         </label>
                         <span id="pillVoiceOverStatus" class="pill emerald" style="cursor: pointer;"
                           title="Klik untuk membuka &amp; mengedit transkrip subtitle">Memeriksa...</span>
                       </div>
-                      <select class="input" id="selectVoiceOver">
-                        <!-- Populated dynamically from public/*.mp3 -->
-                      </select>
+                      <div class="input-with-action">
+                        <select class="input" id="selectVoiceOver">
+                          <!-- Populated dynamically from public/*.mp3 -->
+                        </select>
+                        <button class="btn small" id="btnQuickUploadVO" type="button"
+                          title="Unggah file audio Voice Over langsung ke folder produk ini">
+                          <svg class="ic" aria-hidden="true">
+                            <use href="#i-upload"></use>
+                          </svg> Unggah VO
+                        </button>
+                        <input type="file" id="quickAudioUploadInput"
+                          accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/aac" style="display: none;">
+                      </div>
                     </div>
 
-                    <!-- Col 2: Musik Latar BGM -->
-                    <div class="form-group" style="margin: 0;">
-                      <div
-                        style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                        <label class="form-label" for="selectBgmTrack" style="margin: 0;">
+                    <!-- Row 2 Col 1: Musik Latar BGM -->
+                    <div class="form-group audio-bgm-block" style="margin: 0;">
+                      <div class="audio-field-head">
+                        <label class="form-label audio-field-label" for="selectBgmTrack">
                           <span>Musik Latar BGM</span>
                         </label>
-                        <span style="font-size: 11px; color: var(--text-faint);">Ducking otomatis</span>
+                        <span class="form-hint audio-field-hint">Ducking otomatis</span>
                       </div>
                       <select class="input" id="selectBgmTrack">
                         <option value="">(Tanpa BGM / Hening)</option>
                       </select>
                     </div>
 
-                    <!-- Col 3: Jeda Narasi -->
-                    <div class="form-group" style="margin: 0;">
-                      <label class="form-label" for="inputVoiceOverDelay"
-                        style="margin: 0; margin-bottom: 4px; white-space: nowrap;">Jeda (detik)</label>
-                      <input class="input" type="number" id="inputVoiceOverDelay" value="0" min="0" max="30" step="0.5"
+                    <!-- Row 2 Col 2: Jeda Narasi -->
+                    <div class="form-group audio-delay-block" style="margin: 0;">
+                      <div class="audio-field-head">
+                        <label class="form-label audio-field-label" for="inputVoiceOverDelay">Jeda (detik)</label>
+                      </div>
+                      <input class="input num" type="number" id="inputVoiceOverDelay" value="0" min="0" max="30" step="0.5"
                         style="text-align: center;">
                     </div>
                   </div>
@@ -460,15 +515,13 @@
                   <!-- Bottom Toolbar for Audio Actions -->
                   <div class="audio-card-toolbar">
                     <div class="audio-toolbar-left">
-                      <button class="btn small primary" id="btnSmartProcessVO" type="button"
-                        title="1-Klik: Pangkas napas (FFmpeg) + Whisper AI + Auto-correct ejaan naskah"
-                        style="background: linear-gradient(135deg, #10B981, #059669); border-color: #10B981; color: #fff; font-weight: 600;">
+                      <button class="btn small tonal-emerald" id="btnSmartProcessVO" type="button"
+                        title="1-Klik: Pangkas napas (FFmpeg) + Whisper AI + Auto-correct ejaan naskah">
                         <svg class="ic" aria-hidden="true">
                           <use href="#i-sparkles"></use>
                         </svg> Proses Pintar VO
                       </button>
-                      <span style="font-size: 11px; color: var(--text-faint);">1-Klik: Potong Napas + Whisper +
-                        Auto-Koreksi Naskah</span>
+                      <span class="form-hint">1-Klik: Potong Napas + Whisper + Auto-Koreksi Naskah</span>
                     </div>
                     <div class="audio-toolbar-right">
                       <button class="btn small" id="btnTrimSilence" type="button"
@@ -488,14 +541,13 @@
                 </div>
 
                 <!-- AI Design Reason banner (if provided by Gemini) -->
-                <div id="designReasonBox" class="design-reason-box"
-                  style="display: none; margin-bottom: 12px; padding: 10px 14px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.25); border-radius: 8px; font-size: 12px; color: #93c5fd;">
-                  <div style="font-weight: 600; margin-bottom: 2px; display: flex; align-items: center; gap: 6px;">
+                <div id="designReasonBox" class="design-reason-box" style="display: none;">
+                  <div class="design-reason-head">
                     <svg class="ic" aria-hidden="true">
                       <use href="#i-note"></use>
                     </svg><span>Alasan desain dari Gemini</span>
                   </div>
-                  <div id="designReasonText" style="line-height: 1.4; color: #e2e8f0;"></div>
+                  <div id="designReasonText" style="line-height: 1.45; color: var(--text-main);"></div>
                 </div>
 
                 <!-- Hidden inputs untuk state sync (Preset & Versi Preset dikendalikan penuh oleh Galeri Animasi di bawah) -->
@@ -720,60 +772,74 @@
                         </div>
                       </div>
 
-                      <!-- Klip Timing Bar -->
-                      <div class="storyboard-timing-bar">
-                        <div class="timing-field video-field">
-                          <span class="timing-label">Sumber:</span>
-                          <select class="input clip-video-select" data-clip="0"
-                            title="Pilih video mentah spesifik untuk Babak 1 (atau gunakan Video Utama)">
-                            <option value="">(Gunakan Video Utama)</option>
-                          </select>
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Mulai:</span>
-                          <input type="text" class="input clip-time-input" data-clip="0" data-field="start" value="0s">
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Selesai:</span>
-                          <input type="text" class="input clip-time-input" data-clip="0" data-field="end" value="5s">
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Framing:</span>
-                          <select class="input clip-fit-select" data-clip="0"
-                            title="Penuh (9:16) atau Latar Blur (untuk video 16:9)"
-                            style="width: 112px; font-size: 11px;">
-                            <option value="cover">Penuh (Cover)</option>
-                            <option value="blur_backdrop">Latar Blur</option>
-                          </select>
-                        </div>
-                        <div class="timing-field audio-field">
-                          <span class="timing-label">Suara Asli:</span>
-                          <button type="button" class="btn small clip-audio-toggle" data-clip="0" data-muted="true"
-                            title="Aktifkan suara rekaman asli video untuk klip ini (misal suara semprotan, buka tutup, atau klik ASMR)">
-                            <svg class="ic" aria-hidden="true">
-                              <use href="#i-volume"></use>
-                            </svg>
-                            <span class="clip-audio-status">Bisu</span>
+                      <!-- Klip Timing Bar (Ringkas + Opsi Lanjutan) -->
+                      <div class="storyboard-timing-stack">
+                        <div class="storyboard-timing-bar">
+                          <div class="timing-primary-group">
+                            <div class="timing-field">
+                              <span class="timing-label">Mulai:</span>
+                              <input type="text" class="input clip-time-input" data-clip="0" data-field="start" value="0s">
+                            </div>
+                            <div class="timing-field">
+                              <span class="timing-label">Selesai:</span>
+                              <input type="text" class="input clip-time-input" data-clip="0" data-field="end" value="5s">
+                            </div>
+                            <div class="timing-field audio-field">
+                              <span class="timing-label">Suara Asli:</span>
+                              <button type="button" class="btn small clip-audio-toggle" data-clip="0" data-muted="true"
+                                title="Aktifkan suara rekaman asli video untuk klip ini (misal suara semprotan, buka tutup, atau klik ASMR)">
+                                <svg class="ic" aria-hidden="true">
+                                  <use href="#i-volume"></use>
+                                </svg>
+                                <span class="clip-audio-status">Bisu</span>
+                              </button>
+                              <div class="clip-audio-vol-wrap" data-clip="0"
+                                style="display: none; align-items: center; gap: 4px;">
+                                <input type="range" class="clip-vol-slider" data-clip="0" min="10" max="100" value="80"
+                                  step="5" style="width: 55px; height: 14px; accent-color: var(--accent-emerald);"
+                                  title="Volume suara asli video">
+                                <span class="clip-vol-label num" data-clip="0"
+                                  style="font-size: 11px; color: var(--accent-emerald-ink);">80%</span>
+                              </div>
+                            </div>
+                          </div>
+                          <button type="button" class="btn small btn-clip-adv-toggle" data-clip="0" aria-expanded="false"
+                            title="Atur sumber video khusus, framing blur, atau rentang detik unmute">
+                            <span class="adv-dot" aria-hidden="true"></span>
+                            <span>Opsi klip</span>
                           </button>
-                          <div class="clip-audio-vol-wrap" data-clip="0"
-                            style="display: none; align-items: center; gap: 4px;">
-                            <input type="range" class="clip-vol-slider" data-clip="0" min="10" max="100" value="80"
-                              step="5" style="width: 55px; height: 14px; accent-color: #34d399;"
-                              title="Volume suara asli video">
-                            <span class="clip-vol-label num" data-clip="0"
-                              style="font-size: 11px; color: #34d399;">80%</span>
-                            <input type="text" class="input clip-unmute-start" data-clip="0" placeholder="Unmute dari"
+                        </div>
+                        <div class="storyboard-timing-advanced" data-clip="0">
+                          <div class="timing-field video-field">
+                            <span class="timing-label">Sumber:</span>
+                            <select class="input clip-video-select" data-clip="0"
+                              title="Pilih video mentah spesifik untuk Babak 1 (atau gunakan Video Utama)">
+                              <option value="">(Gunakan Video Utama)</option>
+                            </select>
+                          </div>
+                          <div class="timing-field">
+                            <span class="timing-label">Framing:</span>
+                            <select class="input clip-fit-select" data-clip="0"
+                              title="Penuh (9:16) atau Latar Blur (untuk video 16:9)"
+                              style="width: 118px; font-size: 11.5px;">
+                              <option value="cover">Penuh (Cover)</option>
+                              <option value="blur_backdrop">Latar Blur</option>
+                            </select>
+                          </div>
+                          <div class="timing-field">
+                            <span class="timing-label">Unmute detik:</span>
+                            <input type="text" class="input clip-unmute-start" data-clip="0" placeholder="Dari"
                               title="Detik mulai unmute (opsional, mis. 2.5)"
-                              style="width: 68px; padding: 2px 5px; font-size: 11px;">
-                            <input type="text" class="input clip-unmute-end" data-clip="0" placeholder="s/d"
+                              style="width: 62px; padding: 2px 6px; font-size: 11.5px;">
+                            <input type="text" class="input clip-unmute-end" data-clip="0" placeholder="Sampai"
                               title="Detik selesai unmute (opsional, mis. 4.5)"
-                              style="width: 56px; padding: 2px 5px; font-size: 11px;">
+                              style="width: 62px; padding: 2px 6px; font-size: 11.5px;">
                             <label
-                              style="display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-muted); cursor: pointer;"
+                              style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); cursor: pointer;"
                               title="Kecilkan suara video otomatis (0.45x) saat VoiceOver aktif berbicara">
                               <input type="checkbox" class="clip-auto-duck" data-clip="0" checked
-                                style="accent-color: #34d399;">
-                              Duck
+                                style="accent-color: var(--accent-emerald);">
+                              Ducking VO
                             </label>
                           </div>
                         </div>
@@ -848,60 +914,74 @@
                         </div>
                       </div>
 
-                      <!-- Klip Timing Bar -->
-                      <div class="storyboard-timing-bar">
-                        <div class="timing-field video-field">
-                          <span class="timing-label">Sumber:</span>
-                          <select class="input clip-video-select" data-clip="1"
-                            title="Pilih video mentah spesifik untuk Babak 2 (atau gunakan Video Utama)">
-                            <option value="">(Gunakan Video Utama)</option>
-                          </select>
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Mulai:</span>
-                          <input type="text" class="input clip-time-input" data-clip="1" data-field="start" value="5s">
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Selesai:</span>
-                          <input type="text" class="input clip-time-input" data-clip="1" data-field="end" value="12s">
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Framing:</span>
-                          <select class="input clip-fit-select" data-clip="1"
-                            title="Penuh (9:16) atau Latar Blur (untuk video 16:9)"
-                            style="width: 112px; font-size: 11px;">
-                            <option value="cover">Penuh (Cover)</option>
-                            <option value="blur_backdrop">Latar Blur</option>
-                          </select>
-                        </div>
-                        <div class="timing-field audio-field">
-                          <span class="timing-label">Suara Asli:</span>
-                          <button type="button" class="btn small clip-audio-toggle" data-clip="1" data-muted="true"
-                            title="Aktifkan suara rekaman asli video untuk klip ini (misal suara semprotan, buka tutup, atau klik ASMR)">
-                            <svg class="ic" aria-hidden="true">
-                              <use href="#i-volume"></use>
-                            </svg>
-                            <span class="clip-audio-status">Bisu</span>
+                      <!-- Klip Timing Bar (Ringkas + Opsi Lanjutan) -->
+                      <div class="storyboard-timing-stack">
+                        <div class="storyboard-timing-bar">
+                          <div class="timing-primary-group">
+                            <div class="timing-field">
+                              <span class="timing-label">Mulai:</span>
+                              <input type="text" class="input clip-time-input" data-clip="1" data-field="start" value="5s">
+                            </div>
+                            <div class="timing-field">
+                              <span class="timing-label">Selesai:</span>
+                              <input type="text" class="input clip-time-input" data-clip="1" data-field="end" value="12s">
+                            </div>
+                            <div class="timing-field audio-field">
+                              <span class="timing-label">Suara Asli:</span>
+                              <button type="button" class="btn small clip-audio-toggle" data-clip="1" data-muted="true"
+                                title="Aktifkan suara rekaman asli video untuk klip ini (misal suara semprotan, buka tutup, atau klik ASMR)">
+                                <svg class="ic" aria-hidden="true">
+                                  <use href="#i-volume"></use>
+                                </svg>
+                                <span class="clip-audio-status">Bisu</span>
+                              </button>
+                              <div class="clip-audio-vol-wrap" data-clip="1"
+                                style="display: none; align-items: center; gap: 4px;">
+                                <input type="range" class="clip-vol-slider" data-clip="1" min="10" max="100" value="80"
+                                  step="5" style="width: 55px; height: 14px; accent-color: var(--accent-emerald);"
+                                  title="Volume suara asli video">
+                                <span class="clip-vol-label num" data-clip="1"
+                                  style="font-size: 11px; color: var(--accent-emerald-ink);">80%</span>
+                              </div>
+                            </div>
+                          </div>
+                          <button type="button" class="btn small btn-clip-adv-toggle" data-clip="1" aria-expanded="false"
+                            title="Atur sumber video khusus, framing blur, atau rentang detik unmute">
+                            <span class="adv-dot" aria-hidden="true"></span>
+                            <span>Opsi klip</span>
                           </button>
-                          <div class="clip-audio-vol-wrap" data-clip="1"
-                            style="display: none; align-items: center; gap: 4px;">
-                            <input type="range" class="clip-vol-slider" data-clip="1" min="10" max="100" value="80"
-                              step="5" style="width: 55px; height: 14px; accent-color: #34d399;"
-                              title="Volume suara asli video">
-                            <span class="clip-vol-label num" data-clip="1"
-                              style="font-size: 11px; color: #34d399;">80%</span>
-                            <input type="text" class="input clip-unmute-start" data-clip="1" placeholder="Unmute dari"
+                        </div>
+                        <div class="storyboard-timing-advanced" data-clip="1">
+                          <div class="timing-field video-field">
+                            <span class="timing-label">Sumber:</span>
+                            <select class="input clip-video-select" data-clip="1"
+                              title="Pilih video mentah spesifik untuk Babak 2 (atau gunakan Video Utama)">
+                              <option value="">(Gunakan Video Utama)</option>
+                            </select>
+                          </div>
+                          <div class="timing-field">
+                            <span class="timing-label">Framing:</span>
+                            <select class="input clip-fit-select" data-clip="1"
+                              title="Penuh (9:16) atau Latar Blur (untuk video 16:9)"
+                              style="width: 118px; font-size: 11.5px;">
+                              <option value="cover">Penuh (Cover)</option>
+                              <option value="blur_backdrop">Latar Blur</option>
+                            </select>
+                          </div>
+                          <div class="timing-field">
+                            <span class="timing-label">Unmute detik:</span>
+                            <input type="text" class="input clip-unmute-start" data-clip="1" placeholder="Dari"
                               title="Detik mulai unmute (opsional, mis. 7.0)"
-                              style="width: 68px; padding: 2px 5px; font-size: 11px;">
-                            <input type="text" class="input clip-unmute-end" data-clip="1" placeholder="s/d"
+                              style="width: 62px; padding: 2px 6px; font-size: 11.5px;">
+                            <input type="text" class="input clip-unmute-end" data-clip="1" placeholder="Sampai"
                               title="Detik selesai unmute (opsional, mis. 9.5)"
-                              style="width: 56px; padding: 2px 5px; font-size: 11px;">
+                              style="width: 62px; padding: 2px 6px; font-size: 11.5px;">
                             <label
-                              style="display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-muted); cursor: pointer;"
+                              style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); cursor: pointer;"
                               title="Kecilkan suara video otomatis (0.45x) saat VoiceOver aktif berbicara">
                               <input type="checkbox" class="clip-auto-duck" data-clip="1" checked
-                                style="accent-color: #34d399;">
-                              Duck
+                                style="accent-color: var(--accent-emerald);">
+                              Ducking VO
                             </label>
                           </div>
                         </div>
@@ -946,60 +1026,74 @@
                         </div>
                       </div>
 
-                      <!-- Klip Timing Bar -->
-                      <div class="storyboard-timing-bar">
-                        <div class="timing-field video-field">
-                          <span class="timing-label">Sumber:</span>
-                          <select class="input clip-video-select" data-clip="2"
-                            title="Pilih video mentah spesifik untuk Babak 3 (atau gunakan Video Utama)">
-                            <option value="">(Gunakan Video Utama)</option>
-                          </select>
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Mulai:</span>
-                          <input type="text" class="input clip-time-input" data-clip="2" data-field="start" value="12s">
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Selesai:</span>
-                          <input type="text" class="input clip-time-input" data-clip="2" data-field="end" value="19s">
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Framing:</span>
-                          <select class="input clip-fit-select" data-clip="2"
-                            title="Penuh (9:16) atau Latar Blur (untuk video 16:9)"
-                            style="width: 112px; font-size: 11px;">
-                            <option value="cover">Penuh (Cover)</option>
-                            <option value="blur_backdrop">Latar Blur</option>
-                          </select>
-                        </div>
-                        <div class="timing-field audio-field">
-                          <span class="timing-label">Suara Asli:</span>
-                          <button type="button" class="btn small clip-audio-toggle" data-clip="2" data-muted="true"
-                            title="Aktifkan suara rekaman asli video untuk klip ini (misal suara semprotan, buka tutup, atau klik ASMR)">
-                            <svg class="ic" aria-hidden="true">
-                              <use href="#i-volume"></use>
-                            </svg>
-                            <span class="clip-audio-status">Bisu</span>
+                      <!-- Klip Timing Bar (Ringkas + Opsi Lanjutan) -->
+                      <div class="storyboard-timing-stack">
+                        <div class="storyboard-timing-bar">
+                          <div class="timing-primary-group">
+                            <div class="timing-field">
+                              <span class="timing-label">Mulai:</span>
+                              <input type="text" class="input clip-time-input" data-clip="2" data-field="start" value="12s">
+                            </div>
+                            <div class="timing-field">
+                              <span class="timing-label">Selesai:</span>
+                              <input type="text" class="input clip-time-input" data-clip="2" data-field="end" value="19s">
+                            </div>
+                            <div class="timing-field audio-field">
+                              <span class="timing-label">Suara Asli:</span>
+                              <button type="button" class="btn small clip-audio-toggle" data-clip="2" data-muted="true"
+                                title="Aktifkan suara rekaman asli video untuk klip ini (misal suara semprotan, buka tutup, atau klik ASMR)">
+                                <svg class="ic" aria-hidden="true">
+                                  <use href="#i-volume"></use>
+                                </svg>
+                                <span class="clip-audio-status">Bisu</span>
+                              </button>
+                              <div class="clip-audio-vol-wrap" data-clip="2"
+                                style="display: none; align-items: center; gap: 4px;">
+                                <input type="range" class="clip-vol-slider" data-clip="2" min="10" max="100" value="80"
+                                  step="5" style="width: 55px; height: 14px; accent-color: var(--accent-emerald);"
+                                  title="Volume suara asli video">
+                                <span class="clip-vol-label num" data-clip="2"
+                                  style="font-size: 11px; color: var(--accent-emerald-ink);">80%</span>
+                              </div>
+                            </div>
+                          </div>
+                          <button type="button" class="btn small btn-clip-adv-toggle" data-clip="2" aria-expanded="false"
+                            title="Atur sumber video khusus, framing blur, atau rentang detik unmute">
+                            <span class="adv-dot" aria-hidden="true"></span>
+                            <span>Opsi klip</span>
                           </button>
-                          <div class="clip-audio-vol-wrap" data-clip="2"
-                            style="display: none; align-items: center; gap: 4px;">
-                            <input type="range" class="clip-vol-slider" data-clip="2" min="10" max="100" value="80"
-                              step="5" style="width: 55px; height: 14px; accent-color: #34d399;"
-                              title="Volume suara asli video">
-                            <span class="clip-vol-label num" data-clip="2"
-                              style="font-size: 11px; color: #34d399;">80%</span>
-                            <input type="text" class="input clip-unmute-start" data-clip="2" placeholder="Unmute dari"
+                        </div>
+                        <div class="storyboard-timing-advanced" data-clip="2">
+                          <div class="timing-field video-field">
+                            <span class="timing-label">Sumber:</span>
+                            <select class="input clip-video-select" data-clip="2"
+                              title="Pilih video mentah spesifik untuk Babak 3 (atau gunakan Video Utama)">
+                              <option value="">(Gunakan Video Utama)</option>
+                            </select>
+                          </div>
+                          <div class="timing-field">
+                            <span class="timing-label">Framing:</span>
+                            <select class="input clip-fit-select" data-clip="2"
+                              title="Penuh (9:16) atau Latar Blur (untuk video 16:9)"
+                              style="width: 118px; font-size: 11.5px;">
+                              <option value="cover">Penuh (Cover)</option>
+                              <option value="blur_backdrop">Latar Blur</option>
+                            </select>
+                          </div>
+                          <div class="timing-field">
+                            <span class="timing-label">Unmute detik:</span>
+                            <input type="text" class="input clip-unmute-start" data-clip="2" placeholder="Dari"
                               title="Detik mulai unmute (opsional)"
-                              style="width: 68px; padding: 2px 5px; font-size: 11px;">
-                            <input type="text" class="input clip-unmute-end" data-clip="2" placeholder="s/d"
+                              style="width: 62px; padding: 2px 6px; font-size: 11.5px;">
+                            <input type="text" class="input clip-unmute-end" data-clip="2" placeholder="Sampai"
                               title="Detik selesai unmute (opsional)"
-                              style="width: 56px; padding: 2px 5px; font-size: 11px;">
+                              style="width: 62px; padding: 2px 6px; font-size: 11.5px;">
                             <label
-                              style="display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-muted); cursor: pointer;"
+                              style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); cursor: pointer;"
                               title="Kecilkan suara video otomatis (0.45x) saat VoiceOver aktif berbicara">
                               <input type="checkbox" class="clip-auto-duck" data-clip="2" checked
-                                style="accent-color: #34d399;">
-                              Duck
+                                style="accent-color: var(--accent-emerald);">
+                              Ducking VO
                             </label>
                           </div>
                         </div>
@@ -1044,60 +1138,74 @@
                         </div>
                       </div>
 
-                      <!-- Klip Timing Bar -->
-                      <div class="storyboard-timing-bar">
-                        <div class="timing-field video-field">
-                          <span class="timing-label">Sumber:</span>
-                          <select class="input clip-video-select" data-clip="3"
-                            title="Pilih video mentah spesifik untuk Babak 4 (atau gunakan Video Utama)">
-                            <option value="">(Gunakan Video Utama)</option>
-                          </select>
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Mulai:</span>
-                          <input type="text" class="input clip-time-input" data-clip="3" data-field="start" value="19s">
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Selesai:</span>
-                          <input type="text" class="input clip-time-input" data-clip="3" data-field="end" value="24s">
-                        </div>
-                        <div class="timing-field">
-                          <span class="timing-label">Framing:</span>
-                          <select class="input clip-fit-select" data-clip="3"
-                            title="Penuh (9:16) atau Latar Blur (untuk video 16:9)"
-                            style="width: 112px; font-size: 11px;">
-                            <option value="cover">Penuh (Cover)</option>
-                            <option value="blur_backdrop">Latar Blur</option>
-                          </select>
-                        </div>
-                        <div class="timing-field audio-field">
-                          <span class="timing-label">Suara Asli:</span>
-                          <button type="button" class="btn small clip-audio-toggle" data-clip="3" data-muted="true"
-                            title="Aktifkan suara rekaman asli video untuk klip ini (misal suara semprotan, buka tutup, atau klik ASMR)">
-                            <svg class="ic" aria-hidden="true">
-                              <use href="#i-volume"></use>
-                            </svg>
-                            <span class="clip-audio-status">Bisu</span>
+                      <!-- Klip Timing Bar (Ringkas + Opsi Lanjutan) -->
+                      <div class="storyboard-timing-stack">
+                        <div class="storyboard-timing-bar">
+                          <div class="timing-primary-group">
+                            <div class="timing-field">
+                              <span class="timing-label">Mulai:</span>
+                              <input type="text" class="input clip-time-input" data-clip="3" data-field="start" value="19s">
+                            </div>
+                            <div class="timing-field">
+                              <span class="timing-label">Selesai:</span>
+                              <input type="text" class="input clip-time-input" data-clip="3" data-field="end" value="24s">
+                            </div>
+                            <div class="timing-field audio-field">
+                              <span class="timing-label">Suara Asli:</span>
+                              <button type="button" class="btn small clip-audio-toggle" data-clip="3" data-muted="true"
+                                title="Aktifkan suara rekaman asli video untuk klip ini (misal suara semprotan, buka tutup, atau klik ASMR)">
+                                <svg class="ic" aria-hidden="true">
+                                  <use href="#i-volume"></use>
+                                </svg>
+                                <span class="clip-audio-status">Bisu</span>
+                              </button>
+                              <div class="clip-audio-vol-wrap" data-clip="3"
+                                style="display: none; align-items: center; gap: 4px;">
+                                <input type="range" class="clip-vol-slider" data-clip="3" min="10" max="100" value="80"
+                                  step="5" style="width: 55px; height: 14px; accent-color: var(--accent-emerald);"
+                                  title="Volume suara asli video">
+                                <span class="clip-vol-label num" data-clip="3"
+                                  style="font-size: 11px; color: var(--accent-emerald-ink);">80%</span>
+                              </div>
+                            </div>
+                          </div>
+                          <button type="button" class="btn small btn-clip-adv-toggle" data-clip="3" aria-expanded="false"
+                            title="Atur sumber video khusus, framing blur, atau rentang detik unmute">
+                            <span class="adv-dot" aria-hidden="true"></span>
+                            <span>Opsi klip</span>
                           </button>
-                          <div class="clip-audio-vol-wrap" data-clip="3"
-                            style="display: none; align-items: center; gap: 4px;">
-                            <input type="range" class="clip-vol-slider" data-clip="3" min="10" max="100" value="80"
-                              step="5" style="width: 55px; height: 14px; accent-color: #34d399;"
-                              title="Volume suara asli video">
-                            <span class="clip-vol-label num" data-clip="3"
-                              style="font-size: 11px; color: #34d399;">80%</span>
-                            <input type="text" class="input clip-unmute-start" data-clip="3" placeholder="Unmute dari"
+                        </div>
+                        <div class="storyboard-timing-advanced" data-clip="3">
+                          <div class="timing-field video-field">
+                            <span class="timing-label">Sumber:</span>
+                            <select class="input clip-video-select" data-clip="3"
+                              title="Pilih video mentah spesifik untuk Babak 4 (atau gunakan Video Utama)">
+                              <option value="">(Gunakan Video Utama)</option>
+                            </select>
+                          </div>
+                          <div class="timing-field">
+                            <span class="timing-label">Framing:</span>
+                            <select class="input clip-fit-select" data-clip="3"
+                              title="Penuh (9:16) atau Latar Blur (untuk video 16:9)"
+                              style="width: 118px; font-size: 11.5px;">
+                              <option value="cover">Penuh (Cover)</option>
+                              <option value="blur_backdrop">Latar Blur</option>
+                            </select>
+                          </div>
+                          <div class="timing-field">
+                            <span class="timing-label">Unmute detik:</span>
+                            <input type="text" class="input clip-unmute-start" data-clip="3" placeholder="Dari"
                               title="Detik mulai unmute (opsional)"
-                              style="width: 68px; padding: 2px 5px; font-size: 11px;">
-                            <input type="text" class="input clip-unmute-end" data-clip="3" placeholder="s/d"
+                              style="width: 62px; padding: 2px 6px; font-size: 11.5px;">
+                            <input type="text" class="input clip-unmute-end" data-clip="3" placeholder="Sampai"
                               title="Detik selesai unmute (opsional)"
-                              style="width: 56px; padding: 2px 5px; font-size: 11px;">
+                              style="width: 62px; padding: 2px 6px; font-size: 11.5px;">
                             <label
-                              style="display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-muted); cursor: pointer;"
+                              style="display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); cursor: pointer;"
                               title="Kecilkan suara video otomatis (0.45x) saat VoiceOver aktif berbicara">
                               <input type="checkbox" class="clip-auto-duck" data-clip="3" checked
-                                style="accent-color: #34d399;">
-                              Duck
+                                style="accent-color: var(--accent-emerald);">
+                              Ducking VO
                             </label>
                           </div>
                         </div>
@@ -1129,13 +1237,13 @@
                         <div class="form-group">
                           <label class="form-label" for="inputCtaLabel">Label CTA (opsional)</label>
                           <input class="input" type="text" id="inputCtaLabel"
-                            placeholder="mis. PROMO 11.11 — kosongkan jika tidak ada promo">
+                            placeholder="mis. PROMO 11.11 (kosongkan jika tidak ada promo)">
                           <div class="bank-chips" id="ctaLabelChips"></div>
                         </div>
                         <div class="form-group">
                           <label class="form-label" for="inputUrgencyTag">Tag Urgensi Banner (opsional)</label>
                           <input class="input" type="text" id="inputUrgencyTag"
-                            placeholder="mis. STOK TERBATAS — hanya jika benar">
+                            placeholder="mis. STOK TERBATAS (isi hanya jika benar)">
                         </div>
                       </div>
                       <div style="font-size: 11px; color: var(--text-faint); margin-bottom: 4px;">Isi hanya klaim yang
@@ -1446,6 +1554,31 @@
                   </div>
                 </div>
 
+                <!-- Data Link Bio Spillbyna (Opsional, mendukung 2 link produk: Shopee + TikTok Shop) -->
+                <div class="form-row two-col" style="margin-top: 10px;">
+                  <div class="form-group">
+                    <label class="form-label" for="inputProductAffiliateUrl">
+                      <span>Link Affiliate 1 (Spillbyna)</span>
+                      <span class="pill emerald">Auto-Bio</span>
+                    </label>
+                    <input class="input" type="url" id="inputProductAffiliateUrl" placeholder="https://s.shopee.co.id/...">
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="inputProductSecondaryUrl">Link Affiliate 2 (Opsional)</label>
+                    <input class="input" type="url" id="inputProductSecondaryUrl" placeholder="https://vt.tiktok.com/... atau toko ke-2">
+                  </div>
+                </div>
+                <div class="form-row two-col" style="margin-top: 8px;">
+                  <div class="form-group">
+                    <label class="form-label" for="inputProductCategory">Kategori Produk</label>
+                    <input class="input" type="text" id="inputProductCategory" placeholder="Skincare / Home / Fashion">
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="inputProductPrice">Kisaran Harga</label>
+                    <input class="input" type="text" id="inputProductPrice" placeholder="Contoh: ~Rp39rb">
+                  </div>
+                </div>
+
                 <div class="wf-next-row">
                   <button type="button" class="btn small" data-goto-pane="storyboard">← Storyboard</button>
                   <button type="button" class="btn small primary" id="btnPaneStartRender"><svg class="ic"
@@ -1456,6 +1589,449 @@
               </div>
               <!-- /PANE 3 -->
             </section>
+            </div>
+            <!-- /#studioLeftStoryboard -->
+
+            <!-- ========================================================= -->
+            <!-- MENU STUDIO 2: VIDEO BINGKAI (RINGKAS 1 LAYAR)            -->
+            <!-- ========================================================= -->
+            <div id="studioLeftFrame" style="display: none; flex-direction: column; gap: var(--gap);">
+              <section class="studio-panel frame-simple-panel">
+                <!-- Header: 1 Judul Video + Pemilih Riwayat Proyek -->
+                <div class="panel-header frame-simple-header">
+                  <div class="frame-title-edit-wrap">
+                    <input class="input frame-title-input" type="text" id="inputFrameProjectName"
+                      placeholder="Judul video (menjadi nama file MP4)..." aria-label="Judul video">
+                    <span class="save-status-pill" id="frameSaveStatusPill" role="status" aria-live="polite">Tersimpan</span>
+                  </div>
+                  <div class="frame-project-Quickbar">
+                    <select class="input" id="selectFrameProject" title="Pilih proyek tersimpan" aria-label="Pilih proyek tersimpan"></select>
+                    <button class="btn small" id="btnNewFrameProject" type="button" title="Buat video bingkai baru">
+                      <svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg> Baru
+                    </button>
+                    <button class="btn small icon-only danger" id="btnDeleteFrameProject" type="button" aria-label="Hapus proyek" title="Hapus proyek ini">
+                      <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="frame-simple-body">
+                  <!-- Sub-Tab Panel Kiri: Desain Video vs Link & Caption -->
+                  <div class="frame-workspace-tabs" id="frameWorkspaceTabs" role="tablist" aria-label="Bagian editor Video Bingkai">
+                    <button type="button" class="frame-workspace-tab active" data-ftab="design" role="tab" aria-selected="true">
+                      <span>Desain Video</span>
+                    </button>
+                    <button type="button" class="frame-workspace-tab" data-ftab="publish" role="tab" aria-selected="false">
+                      <span>Link &amp; Caption</span>
+                      <span class="frame-tab-dot" id="framePublishReadyDot" title="Link &amp; Caption sudah diisi" aria-hidden="true"></span>
+                    </button>
+                  </div>
+
+                  <!-- TAB 1: DESAIN VIDEO -->
+                  <div class="frame-workspace-pane active" id="frameTabDesign" data-ftab="design" role="tabpanel">
+                  <!-- 1. VIDEO UTAMA (TAB LINK / UPLOAD + KARTU STATUS AKTIF) -->
+                  <div class="frame-step-group">
+                    <div class="frame-step-label-row">
+                      <span class="form-label frame-step-heading">1. Video</span>
+                      <div class="frame-video-head-tools">
+                        <div class="frame-auto-pill" title="Otomatis jernihkan/upscale video tepat setelah diambil atau diunggah">
+                          <label class="frame-auto-check-inner">
+                            <input type="checkbox" id="chkFrameAutoAiEnhance">
+                            <span>Auto</span>
+                          </label>
+                          <button type="button" class="frame-auto-mode-btn" id="btnFrameAutoEnhanceMode" data-mode="fast"
+                            title="Klik untuk ganti mode Auto: HD Kilat (GPU Shader 2-6 detik) vs AI 2x (Real-ESRGAN)">HD Kilat</button>
+                        </div>
+                        <div class="seg-mini" id="frameVideoSourceSeg" role="tablist" aria-label="Sumber video">
+                          <button type="button" data-vsrc="url" class="active" role="tab" aria-selected="true">Link TikTok / IG</button>
+                          <button type="button" data-vsrc="file" role="tab" aria-selected="false">Upload MP4</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div id="frameVideoInputWrap">
+                      <div id="frameVideoPaneUrl">
+                        <div class="input-with-action">
+                          <input class="input" type="url" id="inputFrameSocialUrl"
+                            placeholder="Tempel link video TikTok atau Instagram di sini...">
+                          <button class="btn small" id="btnDownloadSocialUrl" type="button">
+                            <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg>
+                            <span>Ambil Video</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div id="frameVideoPaneFile" style="display: none;">
+                        <div class="input-with-action">
+                          <select class="input" id="selectFrameVideo" aria-label="Pilih file video MP4"></select>
+                          <button class="btn small" id="btnFrameUploadVideo" type="button">
+                            <svg class="ic" aria-hidden="true"><use href="#i-upload"></use></svg>
+                            <span>Upload MP4</span>
+                          </button>
+                          <input type="file" id="frameVideoUploadInput" accept="video/mp4,video/quicktime,video/webm" style="display: none;">
+                        </div>
+                      </div>
+                    </div>
+
+                    <div id="frameDownloadBanner" class="feedback-banner" style="display: none; font-size: 12px;"></div>
+
+                    <!-- Progres Real-Time AI Upscale -->
+                    <div class="frame-enhance-progress" id="frameEnhanceProgressBox" style="display: none;" role="status" aria-live="polite">
+                      <div class="frame-enhance-progress-head">
+                        <span id="frameEnhanceProgressText">Menyiapkan AI Upscale...</span>
+                        <span class="num frame-enhance-progress-pct" id="frameEnhanceProgressPct">0%</span>
+                      </div>
+                      <div class="frame-enhance-progress-track">
+                        <div class="frame-enhance-progress-fill" id="frameEnhanceProgressFill" style="width: 0%;"></div>
+                      </div>
+                    </div>
+
+                    <!-- Kartu Status Video Aktif -->
+                    <div class="frame-active-video-card" id="frameActiveVideoCard" style="display: none;">
+                      <div class="frame-active-video-meta">
+                        <span class="frame-active-dot" aria-hidden="true"></span>
+                        <span class="frame-active-video-name" id="frameActiveVideoName">-</span>
+                        <span class="num frame-active-video-dur" id="frameVideoDurBadge">0s</span>
+                      </div>
+                      <div class="frame-active-video-actions">
+                        <button type="button" class="btn small frame-chip-btn frame-tool-btn" id="btnFrameEnhanceFast"
+                          title="HD Kilat: GPU Shader FSRCNNX + AMD AMF (~2-6 detik, tanpa ekstrak frame)">
+                          <svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg>
+                          <span>HD Kilat</span>
+                        </button>
+                        <button type="button" class="btn small frame-chip-btn" id="btnFrameEnhanceAi"
+                          title="AI Upscale 2x: Real-ESRGAN (dioptimasi RX 6600, cocok untuk video buram resolusi rendah)">
+                          <span>AI 2x</span>
+                        </button>
+                        <button type="button" class="btn small frame-chip-btn" id="btnFrameQuickTrim">Potong</button>
+                        <button type="button" class="btn small frame-chip-btn" id="btnFrameQuickChange">Ganti</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 2. TEKS HOOK + PILIHAN STYLE, UKURAN HURUF & WARNA CEPAT -->
+                  <div class="frame-step-group">
+                    <div class="frame-step-label-row">
+                      <label class="form-label frame-step-heading" for="inputFrameHookText">2. Tulis Hook</label>
+                      <button type="button" class="btn small frame-chip-btn frame-tool-btn" id="btnFrameGeminiHelper"
+                        title="Langsung buat &amp; salin gambar kolase 4 frame video ke clipboard (Pintasan: Ctrl+G)">
+                        <svg class="ic" aria-hidden="true"><use href="#i-clipboard-copy"></use></svg>
+                        <span>Salin Gambar</span>
+                        <kbd class="kbd-hint" aria-hidden="true">Ctrl+G</kbd>
+                      </button>
+                      <select id="selectFrameHookFont" style="display: none;" aria-hidden="true">
+                        <option value="serif_editorial">Editorial (Cormorant)</option>
+                        <option value="italic_grace">Miring (Instrument Serif)</option>
+                        <option value="bodoni_vogue">Vogue (Bodoni Moda)</option>
+                        <option value="dm_serif">Klasik (DM Serif)</option>
+                        <option value="fraunces_soft">Soft Serif (Fraunces)</option>
+                        <option value="handwritten_note">Catatan (Caveat)</option>
+                        <option value="coquette_script">Coquette (Dancing Script)</option>
+                        <option value="clean_sans">Clean (Plus Jakarta Sans)</option>
+                        <option value="soft_pill">Kapsul Putih</option>
+                        <option value="dark_pill">Kapsul Gelap</option>
+                      </select>
+                    </div>
+
+                    <textarea class="input frame-hook-textarea" id="inputFrameHookText" rows="2"
+                      placeholder="Tulis 1-2 baris hook menarik di atas video (Enter untuk baris baru)..."></textarea>
+
+                    <!-- Pemilih Visual Gaya Tulisan Hook (10 Font Tren Fashion & Reels) -->
+                    <div class="frame-hook-style-grid" id="frameHookStyleGrid" role="listbox" aria-label="Pilih gaya tulisan hook">
+                      <button type="button" class="frame-hook-style-chip active" data-hstyle="serif_editorial" title="Cormorant Garamond · Quiet luxury & abaya">
+                        <span class="fhs-preview fhs-serif">Aa</span>
+                        <span class="fhs-name">Editorial</span>
+                      </button>
+                      <button type="button" class="frame-hook-style-chip" data-hstyle="italic_grace" title="Instrument Serif Italic · Tren utama Reels fashion">
+                        <span class="fhs-preview fhs-italic">Aa</span>
+                        <span class="fhs-name">Miring</span>
+                      </button>
+                      <button type="button" class="frame-hook-style-chip" data-hstyle="bodoni_vogue" title="Bodoni Moda · Majalah fashion & kondangan">
+                        <span class="fhs-preview fhs-bodoni">Aa</span>
+                        <span class="fhs-name">Vogue</span>
+                      </button>
+                      <button type="button" class="frame-hook-style-chip" data-hstyle="dm_serif" title="DM Serif Display · Kontras tegas & sangat jelas di HP">
+                        <span class="fhs-preview fhs-dmserif">Aa</span>
+                        <span class="fhs-name">Klasik</span>
+                      </button>
+                      <button type="button" class="frame-hook-style-chip" data-hstyle="fraunces_soft" title="Fraunces · Serif hangat gaya Pinterest lookbook">
+                        <span class="fhs-preview fhs-fraunces">Aa</span>
+                        <span class="fhs-name">Soft Serif</span>
+                      </button>
+                      <button type="button" class="frame-hook-style-chip" data-hstyle="handwritten_note" title="Caveat · Tulisan tangan santai untuk spill harian">
+                        <span class="fhs-preview fhs-caveat">Aa</span>
+                        <span class="fhs-name">Catatan</span>
+                      </button>
+                      <button type="button" class="frame-hook-style-chip" data-hstyle="coquette_script" title="Dancing Script · Feminin & coquette untuk dress/oneset">
+                        <span class="fhs-preview fhs-coquette">Aa</span>
+                        <span class="fhs-name">Coquette</span>
+                      </button>
+                      <button type="button" class="frame-hook-style-chip" data-hstyle="clean_sans" title="Plus Jakarta Sans · Clean-girl modern & rapi">
+                        <span class="fhs-preview fhs-sans">Aa</span>
+                        <span class="fhs-name">Clean</span>
+                      </button>
+                      <button type="button" class="frame-hook-style-chip" data-hstyle="soft_pill" title="Kapsul putih native Reels, aman di latar ramai">
+                        <span class="fhs-preview fhs-soft-pill">Aa</span>
+                        <span class="fhs-name">Kapsul</span>
+                      </button>
+                      <button type="button" class="frame-hook-style-chip" data-hstyle="dark_pill" title="Kapsul gelap kontras tinggi untuk latar terang">
+                        <span class="fhs-preview fhs-dark-pill">Aa</span>
+                        <span class="fhs-name">Gelap</span>
+                      </button>
+                    </div>
+
+                    <div class="frame-hook-toolbar">
+                      <div class="frame-size-control">
+                        <span class="frame-tool-label">Ukuran</span>
+                        <button type="button" class="btn small frame-step-btn" id="btnFrameHookSizeDec" title="Perkecil ukuran huruf hook" aria-label="Perkecil ukuran huruf">A-</button>
+                        <input type="range" class="frame-size-slider" id="inputFrameHookSize" min="32" max="92" step="1" value="58" aria-label="Ukuran huruf hook">
+                        <span class="num frame-size-readout" id="lblFrameHookSize">58px</span>
+                        <button type="button" class="btn small frame-step-btn" id="btnFrameHookSizeInc" title="Perbesar ukuran huruf hook" aria-label="Perbesar ukuran huruf">A+</button>
+                      </div>
+
+                      <div class="frame-color-quick" role="group" aria-label="Warna huruf hook">
+                        <button type="button" class="frame-color-dot active" id="btnResetFrameHookColor" data-hcolor="auto" title="Warna otomatis mengikuti background">Auto</button>
+                        <button type="button" class="frame-color-swatch" data-hcolor="#2B211E" title="Warna teks gelap" aria-label="Warna gelap" style="background: #2B211E;"></button>
+                        <button type="button" class="frame-color-swatch" data-hcolor="#FFFFFF" title="Warna teks putih" aria-label="Warna putih" style="background: #FFFFFF;"></button>
+                        <input type="color" id="inputFrameHookColor" value="#3B2F2F" class="frame-color-picker-mini" title="Pilih warna huruf kustom" aria-label="Warna huruf kustom">
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 3. BACKGROUND (1 BARIS SWATCH VISUAL KOMPAK) -->
+                  <div class="frame-step-group">
+                    <div class="frame-step-label-row">
+                      <span class="form-label frame-step-heading">3. Background</span>
+                      <div class="seg-mini" id="frameBgModeSeg" role="group" aria-label="Jenis background">
+                        <button type="button" data-bgmode="preset" class="active">Motif</button>
+                        <button type="button" data-bgmode="custom">Foto Sendiri</button>
+                        <button type="button" data-bgmode="blur_video">Blur Video</button>
+                      </div>
+                    </div>
+
+                    <div class="frame-bg-swatch-row" id="frameBgPresetGrid" role="listbox" aria-label="Pilih warna background">
+                      <button type="button" class="frame-bg-card active" data-preset="satin_blush" title="Satin Pink">
+                        <span class="frame-bg-thumb preset-satin-blush"></span>
+                        <span class="frame-bg-name">Pink</span>
+                      </button>
+                      <button type="button" class="frame-bg-card" data-preset="satin_ivory" title="Satin Ivory">
+                        <span class="frame-bg-thumb preset-satin-ivory"></span>
+                        <span class="frame-bg-name">Ivory</span>
+                      </button>
+                      <button type="button" class="frame-bg-card" data-preset="linen_cream" title="Linen Krem">
+                        <span class="frame-bg-thumb preset-linen-cream"></span>
+                        <span class="frame-bg-name">Linen</span>
+                      </button>
+                      <button type="button" class="frame-bg-card" data-preset="white_marble" title="Marmer Putih">
+                        <span class="frame-bg-thumb preset-white-marble"></span>
+                        <span class="frame-bg-name">Marmer</span>
+                      </button>
+                      <button type="button" class="frame-bg-card" data-preset="rose_mist" title="Rose Lembut">
+                        <span class="frame-bg-thumb preset-rose-mist"></span>
+                        <span class="frame-bg-name">Rose</span>
+                      </button>
+                      <button type="button" class="frame-bg-card" data-preset="sage_silk" title="Sage Hijau">
+                        <span class="frame-bg-thumb preset-sage-silk"></span>
+                        <span class="frame-bg-name">Sage</span>
+                      </button>
+                      <button type="button" class="frame-bg-card" data-preset="mocha_velvet" title="Cokelat Mocha">
+                        <span class="frame-bg-thumb preset-mocha-velvet"></span>
+                        <span class="frame-bg-name">Mocha</span>
+                      </button>
+                      <button type="button" class="frame-bg-card" data-preset="midnight_silk" title="Hitam Elegan">
+                        <span class="frame-bg-thumb preset-midnight-silk"></span>
+                        <span class="frame-bg-name">Hitam</span>
+                      </button>
+                    </div>
+
+                    <div id="frameCustomBgBox" style="display: none;">
+                      <select id="selectFrameCustomBg" style="display: none;" aria-hidden="true">
+                        <option value="">Pilih foto atau video latar...</option>
+                      </select>
+                      <input type="file" id="frameBgUploadInput" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" style="display: none;">
+                      <div class="frame-custom-bg-gallery" id="frameCustomBgGallery" role="listbox" aria-label="Galeri foto background sendiri">
+                        <!-- Diisi otomatis oleh app.js dengan tombol + Upload & thumbnail gambar -->
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 4. WATERMARK AKUN (TEKS + TOGGLE GAYA RINGKAS) -->
+                  <div class="frame-step-group frame-step-last">
+                    <div class="frame-step-label-row">
+                      <label class="form-label frame-step-heading" for="inputFrameBottomWm">4. Watermark Akun</label>
+                      <button type="button" class="btn small frame-chip-btn frame-wm-style-toggle" id="btnToggleFrameWmStyle"
+                        aria-expanded="false" aria-controls="frameWmStylePanel" title="Atur ukuran dan warna watermark">
+                        <span>Gaya</span>
+                        <span class="frame-wm-caret" aria-hidden="true">▾</span>
+                      </button>
+                    </div>
+                    <div class="frame-wm-row">
+                      <input class="input" type="text" id="inputFrameBottomWm" placeholder="@namaakun.haul">
+                      <label class="check-inline frame-anti-repost-check">
+                        <input type="checkbox" id="chkFrameAntiRepost" checked>
+                        <span>Samar di tengah video</span>
+                      </label>
+                    </div>
+                    <div class="frame-hook-toolbar frame-wm-style-panel" id="frameWmStylePanel" style="display: none;">
+                      <div class="frame-size-control">
+                        <span class="frame-tool-label">Ukuran</span>
+                        <button type="button" class="btn small frame-step-btn" id="btnFrameWmSizeDec" title="Perkecil ukuran watermark" aria-label="Perkecil ukuran watermark">A-</button>
+                        <input type="range" class="frame-size-slider" id="inputFrameWmSize" min="18" max="56" step="1" value="29" aria-label="Ukuran watermark">
+                        <span class="num frame-size-readout" id="lblFrameWmSize">29px</span>
+                        <button type="button" class="btn small frame-step-btn" id="btnFrameWmSizeInc" title="Perbesar ukuran watermark" aria-label="Perbesar ukuran watermark">A+</button>
+                      </div>
+
+                      <div class="frame-color-quick frame-wm-color-quick" role="group" aria-label="Warna watermark">
+                        <button type="button" class="frame-color-dot active" id="btnResetFrameBottomWmColor" data-wcolor="auto" title="Warna otomatis mengikuti background">Auto</button>
+                        <button type="button" class="frame-color-swatch" data-wcolor="#2B211E" title="Warna watermark gelap" aria-label="Warna gelap" style="background: #2B211E;"></button>
+                        <button type="button" class="frame-color-swatch" data-wcolor="#FFFFFF" title="Warna watermark putih" aria-label="Warna putih" style="background: #FFFFFF;"></button>
+                        <input type="color" id="inputFrameBottomWmColor" value="#FFFFFF" class="frame-color-picker-mini" title="Pilih warna watermark kustom" aria-label="Warna watermark kustom">
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- PENGATURAN BINGKAI & SUARA (RINGKAS 3 BAGIAN SAJA) -->
+                  <details class="bank-drawer frame-adv-drawer" id="frameAdvDrawer">
+                    <summary>
+                      <svg class="ic" aria-hidden="true"><use href="#i-layers"></use></svg>
+                      Pengaturan bingkai, potong durasi &amp; suara
+                    </summary>
+                    <div class="frame-adv-body">
+                      <!-- 1. Potong Durasi -->
+                      <div class="form-row three-col">
+                        <div class="form-group" style="margin: 0;">
+                          <label class="form-label" for="inputFrameStartSec">Mulai (detik)</label>
+                          <input type="number" class="input num" id="inputFrameStartSec" min="0" step="0.1" value="0">
+                        </div>
+                        <div class="form-group" style="margin: 0;">
+                          <label class="form-label" for="inputFrameEndSec">Selesai (detik)</label>
+                          <input type="number" class="input num" id="inputFrameEndSec" min="0.5" step="0.1" value="12">
+                        </div>
+                        <div class="form-group" style="margin: 0; justify-content: flex-end;">
+                          <label class="form-label">&nbsp;</label>
+                          <button type="button" class="btn small" id="btnFrameUseFullDuration" style="height: var(--control-height);">
+                            Durasi Penuh
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- 2. Bentuk Bingkai -->
+                      <div class="form-row three-col">
+                        <div class="form-group" style="margin: 0;">
+                          <label class="form-label" for="inputFrameWidthPct">
+                            <span>Lebar Video</span>
+                            <span class="num" id="lblFrameWidthPct">85%</span>
+                          </label>
+                          <input type="range" id="inputFrameWidthPct" min="50" max="92" step="1" value="85">
+                        </div>
+                        <div class="form-group" style="margin: 0;">
+                          <label class="form-label" for="selectFrameRadius">Sudut Bingkai</label>
+                          <select class="input" id="selectFrameRadius">
+                            <option value="0">Tajam (0px)</option>
+                            <option value="16">Halus (16px)</option>
+                            <option value="28">Membulat (28px)</option>
+                          </select>
+                        </div>
+                        <div class="form-group" style="margin: 0;">
+                          <label class="form-label" for="selectFrameShadow">Bayangan</label>
+                          <select class="input" id="selectFrameShadow">
+                            <option value="soft">Lembut</option>
+                            <option value="deep">Tegas</option>
+                            <option value="none">Tanpa Bayangan</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <!-- 3. Suara -->
+                      <div class="form-row two-col">
+                        <div class="form-group" style="margin: 0;">
+                          <label class="form-label" for="selectFrameAudioMode">Suara Video</label>
+                          <select class="input" id="selectFrameAudioMode">
+                            <option value="original">Suara Asli Video</option>
+                            <option value="original_plus_bgm">Suara Asli + BGM</option>
+                            <option value="bgm_only">Musik BGM Saja</option>
+                            <option value="mute">Bisukan Suara</option>
+                          </select>
+                        </div>
+                        <div class="form-group" style="margin: 0;">
+                          <label class="form-label" for="selectFrameBgmTrack">Musik BGM</label>
+                          <select class="input" id="selectFrameBgmTrack">
+                            <option value="">(Tanpa BGM)</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  </details>
+
+                  <!-- Gaya Default Studio (Signature Preset) -->
+                  <div class="frame-default-style-bar" id="frameDefaultStyleBar">
+                    <div class="frame-default-style-info">
+                      <span class="frame-default-style-title">Gaya Default Studio</span>
+                      <span class="frame-default-style-meta" id="lblFrameDefaultStyleMeta">Belum disimpan</span>
+                    </div>
+                    <div class="frame-default-style-actions">
+                      <button type="button" class="btn small frame-chip-btn" id="btnFrameApplyDefaultStyle" style="display: none;"
+                        title="Terapkan gaya default tersimpan ke proyek ini">
+                        Pakai Default
+                      </button>
+                      <button type="button" class="btn small frame-chip-btn" id="btnFrameSaveDefaultStyle"
+                        title="Simpan background, font hook, ukuran bingkai, watermark & audio sekarang sebagai gaya default semua proyek baru">
+                        <svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg>
+                        <span>Jadikan Default</span>
+                      </button>
+                    </div>
+                  </div>
+                  </div>
+                  <!-- /#frameTabDesign -->
+
+                  <!-- TAB 2: LINK & CAPTION (SPILLBYNA & WEB KATALOG) -->
+                  <div class="frame-workspace-pane" id="frameTabPublish" data-ftab="publish" role="tabpanel">
+                    <div class="frame-step-group">
+                      <div class="frame-step-label-row">
+                        <label class="form-label frame-step-heading" for="inputFrameAffiliateUrl">Link Affiliate (Spillbyna)</label>
+                        <span class="frame-tool-label">Otomatis masuk Draft Spillbyna saat upload Drive</span>
+                      </div>
+                      <div class="form-row two-col">
+                        <input class="input" type="url" id="inputFrameAffiliateUrl" placeholder="Link Shopee 1 (mis. https://s.shopee.co.id/...)">
+                        <input class="input" type="url" id="inputFrameAffiliateUrl2" placeholder="Link Shopee 2 opsional (mis. produk ke-2)">
+                      </div>
+                      <div class="form-row two-col" style="margin-top: 6px;">
+                        <input class="input" type="url" id="inputFrameSecondaryUrl" placeholder="Link Tokopedia / TikTok Shop 1 opsional">
+                        <input class="input" type="url" id="inputFrameSecondaryUrl2" placeholder="Link Tokopedia / TikTok Shop 2 opsional">
+                      </div>
+                      <div class="form-row two-col" style="margin-top: 6px;">
+                        <input class="input" type="text" id="inputFrameCategory" placeholder="Kategori (mis. Hijab / Fashion)">
+                        <input class="input" type="text" id="inputFramePrice" placeholder="Kisaran harga opsional (mis. ~Rp45rb)">
+                      </div>
+                      <div class="frame-img-url-row" style="margin-top: 6px;">
+                        <input class="input" type="url" id="inputFrameImageUrl"
+                          placeholder="Link Foto Produk opsional (untuk Spillbyna & Katalog Video, mis. https://...)">
+                        <div class="frame-img-url-thumb" id="frameProductImagePreview" style="display: none;" title="Pratinjau foto produk">
+                          <img id="frameProductImagePreviewImg" alt="Foto produk" referrerpolicy="no-referrer">
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="frame-step-group frame-step-last">
+                      <div class="frame-step-label-row">
+                        <label class="form-label frame-step-heading" for="inputFrameCaption">Caption Posting</label>
+                        <div style="display: flex; gap: 5px;">
+                          <button type="button" class="btn small frame-chip-btn" id="btnGenerateFrameCaption"
+                            title="Isi otomatis template caption sesuai nama produk & kategori">Isi Template</button>
+                          <button type="button" class="btn small frame-chip-btn" id="btnCopyFrameCaption"
+                            title="Salin caption ke clipboard">Salin</button>
+                        </div>
+                      </div>
+                      <textarea class="input" id="inputFrameCaption" rows="6"
+                        placeholder="Tempel caption dari Gemini atau klik 'Isi Template' (otomatis sinkron ke affiliate-list-video)..."></textarea>
+                      <span class="frame-tool-label">Nomor produk [NO] di caption akan terisi otomatis saat video diupload ke Drive.</span>
+                    </div>
+                  </div>
+                  <!-- /#frameTabPublish -->
+                </div>
+              </section>
+            </div>
+            <!-- /#studioLeftFrame -->
 
           </div>
 
@@ -1464,27 +2040,27 @@
 
             <!-- Panel 4: Layar HP Utama -->
             <section class="studio-panel player-panel">
-              <div class="panel-header">
+              <div class="panel-header player-panel-header">
                 <div class="seg-mini player-mode-seg" id="playerModeSeg" role="tablist" aria-label="Mode layar">
                   <button type="button" data-mode="live" class="active"><svg class="ic" aria-hidden="true">
                       <use href="#i-sparkles"></use>
-                    </svg> Live Frame</button>
+                    </svg><span>Live Frame</span></button>
                   <button type="button" data-mode="render"><svg class="ic" aria-hidden="true">
                       <use href="#i-frame-play"></use>
-                    </svg> Video Render</button>
+                    </svg><span>Video Render</span></button>
                 </div>
-                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                <div class="player-header-tools">
                   <button class="btn small" id="btnPreviewStill" type="button"
                     title="Render frame HD resolusi penuh di jendela terpisah">
                     <svg class="ic" aria-hidden="true">
                       <use href="#i-frame"></use>
-                    </svg> Frame HD
+                    </svg><span>Frame HD</span>
                   </button>
                   <button class="btn small" id="btnToggleSafeArea" type="button"
                     title="Tampilkan panduan zona aman TikTok (ikon Like, komen, keranjang kuning)">
                     <svg class="ic" aria-hidden="true">
                       <use href="#i-eye"></use>
-                    </svg> Safe area TikTok
+                    </svg><span>Safe area TikTok</span>
                   </button>
                 </div>
               </div>
@@ -1493,7 +2069,7 @@
               <div class="player-mode-pane active" data-mode="live">
                 <section class="live-preview live-preview--main" id="livePreview" aria-label="Pratinjau langsung">
                   <header class="live-preview-head">
-                    <div class="seg-mini" id="liveMoments" role="group" aria-label="Momen yang dipratinjau">
+                    <div class="seg-mini live-moments-seg" id="liveMoments" role="group" aria-label="Momen yang dipratinjau">
                       <button type="button" data-moment="hook" class="active">Hook</button>
                       <button type="button" data-moment="subtitle">Subtitle</button>
                       <button type="button" data-moment="demo">Demo</button>
@@ -1503,11 +2079,11 @@
                     <div class="live-preview-actions">
                       <label class="check-inline" title="Render ulang otomatis sesaat setelah Anda berhenti mengetik">
                         <input type="checkbox" id="chkLiveAuto" checked>
-                        <span>Otomatis</span>
+                        <span>Render otomatis</span>
                       </label>
                       <button class="btn small" id="btnLiveRefresh" type="button"><svg class="ic" aria-hidden="true">
                           <use href="#i-refresh"></use>
-                        </svg> Segarkan</button>
+                        </svg><span>Segarkan</span></button>
                     </div>
                   </header>
                   <div class="live-preview-body">
@@ -1531,11 +2107,113 @@
                       </div>
 
                       <div class="live-field">
-                        <span class="form-label">Gaya subtitle</span>
-                        <div class="seg-mini" id="liveCaptionStyles" role="group" aria-label="Gaya subtitle"></div>
+                        <div class="live-caption-summary-row">
+                          <div class="live-caption-summary-left">
+                            <span class="form-label" style="margin: 0;">Subtitle aktif:</span>
+                            <span class="live-caption-active-name" id="liveActiveCaptionLabel">Outline Pop</span>
+                          </div>
+                          <button type="button" class="btn small" id="btnJumpToCaptionGallery"
+                            title="Pilih gaya subtitle di Galeri Pratinjau Animasi">Ubah gaya</button>
+                        </div>
                       </div>
                       <p class="live-note">Dirender oleh komposisi Remotion yang sama dengan video akhir (~2 detik per
                         perubahan).</p>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- PANGGUNG REAL-TIME BERSIH KHUSUS MENU 2: VIDEO BINGKAI -->
+                <section class="frame-live-preview" id="frameLivePreview" style="display: none;" aria-label="Pratinjau langsung video bingkai">
+                  <div class="frame-live-stage-outer" id="frameLiveStageOuter">
+                    <div class="frame-live-stage preset-satin-blush" id="frameLiveStage">
+                      <img id="frameLiveBgImg" alt="" style="display: none;">
+                      <video id="frameLiveBgVideo" muted loop playsinline preload="metadata" style="display: none;"></video>
+                      <div class="frame-live-dim" id="frameLiveDim"></div>
+
+                      <div class="frame-live-content" id="frameLiveContent">
+                        <div class="frame-live-hook" id="frameLiveHook"></div>
+                        <div class="frame-live-box" id="frameLiveBox">
+                          <video id="frameLiveVideo" muted loop playsinline preload="metadata"></video>
+                          <div class="frame-live-empty" id="frameLiveEmpty">Pilih video atau tempel link TikTok / IG</div>
+                          <div class="frame-live-center-wm" id="frameLiveCenterWm">@spillbyna</div>
+                        </div>
+                        <div class="frame-live-bottom-wm" id="frameLiveBottomWm">@spillbyna</div>
+                      </div>
+
+                      <div class="frame-live-play-badge" id="frameLivePlayBadge" aria-hidden="true">
+                        <svg class="ic" viewBox="0 0 24 24"><use href="#i-play"></use></svg>
+                      </div>
+
+                      <div class="live-safe-overlay" id="frameLiveSafeOverlay" aria-hidden="true">
+                        <div class="lso-top"><span class="lso-tag">Area Atas TikTok</span></div>
+                        <div class="lso-right"><span class="lso-tag-vert">Ikon</span></div>
+                        <div class="lso-bottom"><span class="lso-tag">Caption &amp; Keranjang Kuning</span></div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Bar Scrubber & Durasi Video -->
+                  <div class="frame-player-timeline">
+                    <input type="range" class="frame-player-scrubber" id="frameLiveScrubber" min="0" max="100" step="0.1" value="0" aria-label="Geser posisi detik video">
+                    <span class="num frame-player-time" id="frameLiveTime">0:00 / 0:00</span>
+                  </div>
+
+                  <!-- Kontrol Ringkas di Bawah Kanvas -->
+                  <div class="frame-canvas-controls">
+                    <button type="button" class="btn small" id="btnFrameLivePlay" title="Putar atau jeda pratinjau video (Pintasan: Spasi)">
+                      <svg class="ic" aria-hidden="true"><use id="iconFrameLivePlay" href="#i-play"></use></svg>
+                      <span id="lblFrameLivePlay">Putar</span>
+                    </button>
+                    <button type="button" class="btn small" id="btnFrameLiveMute" aria-pressed="false" title="Nyalakan atau bisukan suara pratinjau">
+                      <svg class="ic" aria-hidden="true"><use id="iconFrameLiveMute" href="#i-volume-x"></use></svg>
+                      <span id="lblFrameLiveMute">Bisu</span>
+                    </button>
+                    <button type="button" class="btn small" id="btnFrameSafeToggle" aria-pressed="false" title="Tampilkan batas zona aman TikTok">
+                      <svg class="ic" aria-hidden="true"><use href="#i-eye"></use></svg>
+                      <span>Safe Area</span>
+                    </button>
+                  </div>
+
+                  <!-- Tombol Aksi Utama Tepat di Bawah Preview 9:16 -->
+                  <div class="frame-stage-actions">
+                    <button type="button" class="btn primary frame-render-cta" id="btnFrameStartRender"
+                      title="Mulai render Video Bingkai MP4 (Pintasan: Ctrl+Enter)">
+                      <svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg>
+                      <span>Render Video MP4</span>
+                      <kbd class="kbd-hint kbd-hint-primary" aria-hidden="true">Ctrl+Enter</kbd>
+                    </button>
+                    <label class="frame-auto-check-bar" title="Otomatis masukkan video ke antrean upload Google Drive & sinkronisasi Spillbyna saat render selesai">
+                      <input type="checkbox" id="chkFrameAutoUploadDrive">
+                      <span>Render &#8594; Otomatis Upload Drive</span>
+                    </label>
+                    <div class="frame-stage-subactions">
+                      <button type="button" class="btn small" id="btnFrameSaveCoverJpg" title="Simpan gambar cover JPG ke folder out/video-bingkai/">
+                        Simpan Cover JPG
+                      </button>
+                      <button type="button" class="btn small danger" id="btnFrameCancelInline" style="display: none;">
+                        Batal Render
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Kartu Hasil Instan (Hanya Muncul Saat Render Selesai) -->
+                  <div class="frame-result-card" id="frameResultCard" style="display: none;">
+                    <div class="frame-result-head">
+                      <span class="frame-result-dot" aria-hidden="true"></span>
+                      <span class="frame-result-title" id="frameResultFileName">Video selesai dirender</span>
+                    </div>
+                    <div class="frame-result-actions">
+                      <a class="btn small primary" id="btnFrameResultDownload" href="#" download>
+                        <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg>
+                        <span>Unduh MP4</span>
+                      </a>
+                      <button type="button" class="btn small tonal-emerald" id="btnFrameResultDrive">
+                        <svg class="ic" aria-hidden="true"><use href="#i-upload"></use></svg>
+                        <span>Ke Drive</span>
+                      </button>
+                      <a class="btn small" id="btnFrameResultOpen" href="#" target="_blank" title="Putar video hasil render di tab baru">
+                        Buka
+                      </a>
                     </div>
                   </div>
                 </section>
@@ -1810,7 +2488,7 @@
             </section>
 
             <!-- Panel 5: Unggah Media Langsung (public/) -->
-            <section class="studio-panel">
+            <section class="studio-panel" id="panelDirectUpload">
               <div class="panel-header">
                 <div>
                   <h2 class="panel-title">Unggah Media Langsung</h2>
@@ -1955,11 +2633,18 @@
             </div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <button class="btn small" id="btnOpenOutFolder" type="button"
-                title="Buka folder out/ di Windows File Explorer">
+                title="Buka folder video review out/ di Windows File Explorer">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
                 </svg>
-                Buka Folder out/
+                Folder Review (out/)
+              </button>
+              <button class="btn small" id="btnOpenOutFrameFolder" type="button"
+                title="Buka folder video bingkai out/video-bingkai/ di Windows File Explorer">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                </svg>
+                Folder Bingkai
               </button>
               <button class="btn small" id="btnOpenPublicFolder" type="button"
                 title="Buka folder public/ di Windows File Explorer">
@@ -2041,7 +2726,10 @@
           <div
             style="display: flex; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 12px; flex-wrap: wrap;">
             <button class="btn small primary public-view-filter active" data-view="videos">
-              Video hasil render (<span id="countPublicVideos">0</span>)
+              Video Review 4 Babak (<span id="countPublicVideos">0</span>)
+            </button>
+            <button class="btn small public-view-filter" data-view="frame_videos">
+              Video Bingkai (<span id="countPublicFrameVideos">0</span>)
             </button>
             <button class="btn small public-view-filter" data-view="previews">
               Pratinjau frame (<span id="countPublicPreviews">0</span>)
@@ -2068,13 +2756,13 @@
               </svg></button>
           </div>
 
-          <!-- Sub-view 1: Video Render (out/) Table (Default Active) -->
+          <!-- Sub-view 1: Video Review 4 Babak (out/) Table (Default Active) -->
           <div id="publicVideosView" style="display: block;">
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Nama File Video</th>
+                    <th>Nama File Video (<code>out/</code>)</th>
                     <th style="width: 150px;">Variasi</th>
                     <th class="num" style="width: 120px; text-align: right;">Ukuran</th>
                     <th class="num" style="width: 170px;">Waktu Render</th>
@@ -2082,6 +2770,26 @@
                   </tr>
                 </thead>
                 <tbody id="publicVideosTableBody">
+                  <!-- Populated dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Sub-view 1b: Video Bingkai (out/video-bingkai/) Table -->
+          <div id="publicFrameVideosView" style="display: none;">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nama File Video (<code>out/video-bingkai/</code>)</th>
+                    <th style="width: 150px;">Jenis</th>
+                    <th class="num" style="width: 120px; text-align: right;">Ukuran</th>
+                    <th class="num" style="width: 170px;">Waktu Render</th>
+                    <th style="width: 210px;">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="publicFrameVideosTableBody">
                   <!-- Populated dynamically -->
                 </tbody>
               </table>
@@ -2313,14 +3021,17 @@
         </div>
       </section>
 
+      <!-- ========================================================= -->
+      <!-- TAB 5: BANK OFFICIAL SELLER & REFERENSI VIDEO BINGKAI     -->
+      <!-- ========================================================= -->
     </main>
   </div>
 
   <!-- Modal 1: Import JSON Gemini -->
-  <div class="modal-backdrop" id="modalImportGemini" style="display: none;">
+  <div class="modal-backdrop" id="modalImportGemini" role="dialog" aria-modal="true" aria-labelledby="modalImportTitle" style="display: none;">
     <div class="modal-dialog large">
       <div class="modal-header">
-        <h3>Import Copywriting & Klip dari Prompt Gemini</h3>
+        <h3 id="modalImportTitle">Import Copywriting &amp; Klip dari Prompt Gemini</h3>
         <button class="btn small icon-only modal-close-btn" id="btnCloseImportModal" type="button" title="Tutup"
           aria-label="Tutup"><svg class="ic" aria-hidden="true">
             <use href="#i-x"></use>
@@ -2354,11 +3065,11 @@
   </div>
 
   <!-- Modal 2: Preview Still Frame -->
-  <div class="modal-backdrop" id="modalStillPreview" style="display: none;">
+  <div class="modal-backdrop" id="modalStillPreview" role="dialog" aria-modal="true" aria-labelledby="modalStillTitle" style="display: none;">
     <div class="modal-dialog">
       <div class="modal-header">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <h3>Pratinjau Frame Video (Still Frame)</h3>
+          <h3 id="modalStillTitle">Pratinjau Frame Video (Still Frame)</h3>
           <span class="pill emerald status-dot" id="stillModalStatusPill">Siap</span>
         </div>
         <button class="btn small icon-only modal-close-btn" id="btnCloseStillModal" type="button" title="Tutup"
@@ -2437,19 +3148,25 @@
           Resolusi Frame: 1080 × 1920 (9:16)
         </div>
         <div style="display: flex; gap: 8px;">
-          <button class="btn small" id="btnCloseStillModal2">Tutup</button>
+          <a class="btn small primary" id="btnDownloadStill" href="#" download="frame-preview.png" style="display: none;"
+            title="Unduh gambar frame resolusi penuh">
+            <svg class="ic" aria-hidden="true">
+              <use href="#i-download"></use>
+            </svg> Unduh PNG
+          </a>
+          <button class="btn small" id="btnCloseStillModal2" type="button">Tutup</button>
         </div>
       </div>
     </div>
   </div>
 
   <!-- Modal 2b: Preview Cover Thumbnail (Tanpa Perlu Unduh) -->
-  <div class="modal-backdrop" id="modalCoverPreview" style="display: none;">
+  <div class="modal-backdrop" id="modalCoverPreview" role="dialog" aria-modal="true" aria-labelledby="modalCoverTitle" style="display: none;">
     <div class="modal-dialog" style="max-width: 440px;">
       <div class="modal-header">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <h3 style="margin: 0; font-size: 15px; display: flex; align-items: center; gap: 6px;">
-            <svg class="ic" aria-hidden="true" style="color: #34d399;">
+          <h3 id="modalCoverTitle" style="margin: 0; font-size: 15px; display: flex; align-items: center; gap: 6px;">
+            <svg class="ic" aria-hidden="true" style="color: var(--accent-emerald);">
               <use href="#i-eye"></use>
             </svg> Pratinjau Cover Thumbnail
           </h3>
@@ -2496,7 +3213,7 @@
   </div>
 
   <!-- Modal 3: Dialog Konfirmasi Kustom (Pengganti confirm() browser) -->
-  <div class="modal-backdrop" id="modalConfirmDialog" style="display: none;">
+  <div class="modal-backdrop" id="modalConfirmDialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmDialogTitle" style="display: none;">
     <div class="modal-dialog small confirm-dialog-box">
       <div class="confirm-dialog-body">
         <div class="confirm-icon-wrap" id="confirmDialogIcon">
@@ -2518,7 +3235,7 @@
   </div>
 
   <!-- Modal 3b: Dialog Input Kustom (Pengganti prompt() browser) -->
-  <div class="modal-backdrop" id="modalPromptDialog" style="display: none;">
+  <div class="modal-backdrop" id="modalPromptDialog" role="dialog" aria-modal="true" aria-labelledby="promptDialogTitle" style="display: none;">
     <div class="modal-dialog small confirm-dialog-box" style="max-width: 440px;">
       <div class="confirm-dialog-body" style="align-items: flex-start;">
         <div class="confirm-icon-wrap" style="color: var(--signal); background: rgba(245, 158, 11, 0.12);">
@@ -2542,18 +3259,18 @@
   </div>
 
   <!-- Modal 4: Konfigurasi Google Drive & Upload Otomatis -->
-  <div class="modal-backdrop" id="modalGDriveConfig" style="display: none;">
+  <div class="modal-backdrop" id="modalGDriveConfig" role="dialog" aria-modal="true" aria-labelledby="modalGDriveTitle" style="display: none;">
     <div class="modal-dialog" style="max-width: 580px;">
       <div class="modal-header">
         <div style="display: flex; align-items: center; gap: 10px;">
           <div
-            style="width: 32px; height: 32px; border-radius: 8px; background: rgba(16, 185, 129, 0.12); display: flex; align-items: center; justify-content: center; color: #34d399; flex-shrink: 0;">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            style="width: 32px; height: 32px; border-radius: 8px; background: rgba(16, 185, 129, 0.12); display: flex; align-items: center; justify-content: center; color: var(--accent-emerald); flex-shrink: 0;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
             </svg>
           </div>
           <div>
-            <h3 class="modal-title" style="margin: 0; font-size: 15px;">Integrasi Google Drive & Upload Otomatis</h3>
+            <h3 id="modalGDriveTitle" class="modal-title" style="margin: 0; font-size: 15px;">Integrasi Google Drive &amp; Upload Otomatis</h3>
             <p class="panel-sub" style="margin: 0; font-size: 11px;">Kirim video hasil render langsung ke Google Drive
               dengan 1-klik</p>
           </div>
@@ -2621,18 +3338,18 @@
   </div>
 
   <!-- Modal 5: Konfirmasi Pilihan Render Video -->
-  <div class="modal-backdrop" id="modalRenderConfirm" style="display: none;">
+  <div class="modal-backdrop" id="modalRenderConfirm" role="dialog" aria-modal="true" aria-labelledby="modalRenderConfirmTitle" style="display: none;">
     <div class="modal-dialog" style="max-width: 520px;">
       <div class="modal-header">
         <div style="display: flex; align-items: center; gap: 10px;">
           <div
-            style="width: 34px; height: 34px; border-radius: 8px; background: rgba(225, 29, 72, 0.15); display: flex; align-items: center; justify-content: center; color: #f43f5e; flex-shrink: 0;">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            style="width: 34px; height: 34px; border-radius: 8px; background: var(--signal-soft); display: flex; align-items: center; justify-content: center; color: var(--signal); flex-shrink: 0;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
               <polygon points="5 3 19 12 5 21 5 3"></polygon>
             </svg>
           </div>
           <div>
-            <h3 class="modal-title" style="margin: 0; font-size: 15px;">Konfirmasi Render Video</h3>
+            <h3 id="modalRenderConfirmTitle" class="modal-title" style="margin: 0; font-size: 15px;">Konfirmasi Render Video</h3>
             <p class="panel-sub" style="margin: 0; font-size: 11px;">Pilih variasi video yang ingin diproduksi</p>
           </div>
         </div>
@@ -2762,14 +3479,12 @@
           <div style="flex: 1;">
             <div style="display: flex; align-items: center; gap: 7px; margin-bottom: 2px;">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-                style="color: #a78bfa; flex-shrink:0;">
+                style="color: var(--signal); flex-shrink:0;" aria-hidden="true">
                 <rect x="2" y="6" width="20" height="12" rx="2" />
                 <path d="M12 6v12M6 6v3M18 6v3M6 15v3M18 15v3" />
               </svg>
-              <strong style="font-size: 12px; color: #fff;">Akselerasi GPU (AMD Radeon)</strong>
-              <span class="pill" id="gpuStatusBadge"
-                style="font-size: 10px; padding: 1px 7px; background: rgba(167,139,250,0.15); color: #a78bfa; border: 1px solid rgba(167,139,250,0.3);">Hardware
-                WebGL</span>
+              <strong style="font-size: 12px; color: var(--text-main);">Akselerasi GPU (AMD Radeon)</strong>
+              <span class="pill amber" id="gpuStatusBadge" style="font-size: 10px; padding: 1px 7px;">Hardware WebGL</span>
             </div>
             <div style="font-size: 11px; color: var(--text-faint); line-height: 1.4;" id="gpuRenderDesc">
               Gunakan GPU Radeon untuk akselerasi Chromium Frame Compositing, WebGL, dan 2D Canvas.
@@ -2785,8 +3500,7 @@
       <div class="modal-footer"
         style="display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border-subtle); padding: 12px 18px;">
         <button class="btn small" id="btnCancelRenderConfirm" type="button">Batal</button>
-        <button class="btn small primary" id="btnExecuteRenderConfirm" type="button"
-          style="background: var(--accent-rose); border-color: var(--accent-rose); font-weight: 600; padding: 0 16px; height: 32px;">
+        <button class="btn small primary" id="btnExecuteRenderConfirm" type="button" style="padding: 0 16px; height: 32px;">
           <svg class="ic" aria-hidden="true">
             <use href="#i-play"></use>
           </svg> Mulai render
@@ -2796,18 +3510,20 @@
   </div>
 
   <!-- Modal: Antrean Render Multi-Produk (Batch Render Queue) -->
-  <div class="modal-backdrop" id="modalBatchRender" style="display: none; z-index: 260;">
-    <div class="modal-box" style="max-width: 560px;">
+  <div class="modal-backdrop" id="modalBatchRender" role="dialog" aria-modal="true" aria-labelledby="modalBatchTitle" style="display: none; z-index: 1100;">
+    <div class="modal-dialog" style="max-width: 560px;">
       <div class="modal-header">
         <div>
-          <h3 class="modal-title" style="display: flex; align-items: center; gap: 8px;">
+          <h3 id="modalBatchTitle" class="modal-title" style="display: flex; align-items: center; gap: 8px;">
             <span><svg class="ic" aria-hidden="true">
                 <use href="#i-layers"></use>
               </svg> Antrean Render Multi-Produk (Batch Queue)</span>
           </h3>
           <p class="panel-sub" style="margin-top: 2px;">Pilih produk yang ingin dirender berurutan secara otomatis</p>
         </div>
-        <button class="btn small" id="btnCloseBatchModal" type="button">✕</button>
+        <button class="btn small icon-only modal-close-btn" id="btnCloseBatchModal" type="button" title="Tutup" aria-label="Tutup">
+          <svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
       </div>
 
       <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px;">
@@ -2877,8 +3593,86 @@
     </div>
   </div>
 
+  <!-- Modal: Kit Bantu Gemini (Kolase 4 Frame + Prompt Otomatis Tanpa Upload Video) -->
+  <div class="modal-backdrop" id="modalFrameGeminiHelper" role="dialog" aria-modal="true" aria-labelledby="modalFrameGeminiTitle" style="display: none;">
+    <div class="modal-dialog" style="max-width: 540px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="modalFrameGeminiTitle" class="modal-title" style="display: flex; align-items: center; gap: 7px;">
+            <svg class="ic" style="color: var(--signal);" aria-hidden="true"><use href="#i-sparkles"></use></svg>
+            <span>Bantu Hook &amp; Caption via Gemini</span>
+          </h3>
+          <p class="panel-sub" style="margin-top: 2px;">Tempel gambar kolase &amp; prompt ke Gemini tanpa perlu unduh video MP4</p>
+        </div>
+        <button class="btn small icon-only modal-close-btn" id="btnCloseGeminiHelperModal" type="button" title="Tutup" aria-label="Tutup">
+          <svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px;">
+        <div class="gemini-collage-wrap" id="geminiCollageWrap">
+          <img id="geminiCollageImg" alt="Kolase 4 frame video" style="display: none;">
+          <div id="geminiCollageEmpty" class="gemini-collage-empty">
+            Belum ada video terpilih. Anda tetap bisa menyalin prompt di bawah.
+          </div>
+        </div>
+
+        <div class="gemini-kit-actions">
+          <button type="button" class="btn small primary" id="btnGeminiCopyCollage">
+            <svg class="ic" aria-hidden="true"><use href="#i-clipboard-copy"></use></svg>
+            <span>1. Salin Gambar</span>
+          </button>
+          <button type="button" class="btn small primary" id="btnGeminiCopyPrompt">
+            <svg class="ic" aria-hidden="true"><use href="#i-clipboard-copy"></use></svg>
+            <span>2. Salin Prompt</span>
+          </button>
+          <a class="btn small" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">
+            <span>Buka Gemini ↗</span>
+          </a>
+        </div>
+
+        <p class="form-hint" style="margin: 0; line-height: 1.5;">
+          <strong>Cara pakai:</strong> Klik <strong>Buka Gemini</strong>, lalu klik <strong>1. Salin Gambar</strong> &rarr; tekan <code>Ctrl+V</code> di chat Gemini, lalu klik <strong>2. Salin Prompt</strong> &rarr; tekan <code>Ctrl+V</code> &rarr; Enter.
+        </p>
+
+        <details class="bank-drawer" style="margin: 0;">
+          <summary>Lihat / ubah teks prompt sebelum disalin</summary>
+          <div style="padding: 8px;">
+            <textarea class="input" id="geminiPromptPreview" rows="6" style="font-size: 11.5px; line-height: 1.45;"></textarea>
+          </div>
+        </details>
+      </div>
+      <div class="modal-footer" style="justify-content: flex-end;">
+        <button class="btn small" id="btnCloseGeminiHelperModal2" type="button">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Pemutar Video Inline (Untuk Putar Langsung dari Galeri & Berkas) -->
+  <div class="modal-backdrop" id="modalInlineVideoPlayer" role="dialog" aria-modal="true" aria-labelledby="modalInlineVideoTitle" style="display: none;">
+    <div class="modal-dialog" style="max-width: 420px;">
+      <div class="modal-header">
+        <div style="min-width: 0;">
+          <h3 id="modalInlineVideoTitle" class="modal-title" style="font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Putar Video</h3>
+        </div>
+        <button class="btn small icon-only modal-close-btn" id="btnCloseInlineVideoModal" type="button" title="Tutup" aria-label="Tutup">
+          <svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="modal-body" style="padding: 12px; display: flex; justify-content: center; background: #090a0e;">
+        <video id="inlineVideoPlayerEl" controls playsinline style="width: 100%; max-height: 70vh; border-radius: 10px; background: #000;"></video>
+      </div>
+      <div class="modal-footer" style="justify-content: space-between;">
+        <a class="btn small" id="btnInlineVideoDownload" href="#" download>
+          <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg>
+          <span>Unduh MP4</span>
+        </a>
+        <button class="btn small primary" id="btnCloseInlineVideoModal2" type="button">Tutup</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Global Toast Notification Container (Pojok Kanan Atas) -->
-  <div id="toastContainer" class="toast-container"></div>
+  <div id="toastContainer" class="toast-container" role="region" aria-label="Notifikasi" aria-live="polite"></div>
 
   <script src="/app.js"></script>
 </body>

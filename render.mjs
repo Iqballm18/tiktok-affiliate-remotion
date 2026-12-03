@@ -15,7 +15,14 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { bundle } from '@remotion/bundler';
 import { renderMedia, renderStill, selectComposition, makeCancelSignal, openBrowser } from '@remotion/renderer';
-import { loadProduct, resolveVariantProps, listProducts, loadConfig } from './scripts/product-helper.mjs';
+import {
+  loadProduct,
+  resolveVariantProps,
+  listProducts,
+  loadConfig,
+  loadFrameProject,
+  resolveFrameVariantProps,
+} from './scripts/product-helper.mjs';
 
 export { makeCancelSignal };
 
@@ -28,6 +35,7 @@ const PUBLIC_DIR = path.resolve(__dirname, 'public');
 // In-memory bundle cache across multiple renders
 let cachedBundleLocation = null;
 let lastBundleBuiltTime = 0;
+let inFlightBundlePromise = null;
 
 // Persistent Headless Chromium pool so Live Preview, Cover, and Render do not cold-launch Chrome per call
 const REMOTION_TIMEOUT_MS = 60000;
@@ -300,6 +308,10 @@ export function cleanupRemotionTemp({ maxAgeMs = 1000 * 60 * 60 * 2, onLog = () 
         entry.isDirectory() &&
         (entry.name.startsWith('remotion-webpack-bundle-') || entry.name.startsWith('puppeteer_dev_chrome_profile-'))
       ) {
+        // Jangan pernah menghapus profil Chrome milik warm browser yang sedang aktif
+        if (entry.name.startsWith('puppeteer_dev_chrome_profile-') && (sharedBrowser || sharedBrowserPromise)) {
+          continue;
+        }
         try {
           const st = fs.statSync(fullPath);
           if (now - st.mtimeMs >= maxAgeMs) {
@@ -315,11 +327,11 @@ export function cleanupRemotionTemp({ maxAgeMs = 1000 * 60 * 60 * 2, onLog = () 
       }
     }
 
-    // Bersihkan pratinjau still yang lebih tua dari maxAgeMs (atau minimal > 15 menit)
+    // Bersihkan pratinjau still lama (minimal berumur 60 detik agar tidak menghapus pratinjau yang sedang dirender)
     const previewDir = path.join(tmpDir, 'remotion_previews');
     if (fs.existsSync(previewDir)) {
       const pEntries = fs.readdirSync(previewDir, { withFileTypes: true });
-      const previewMaxAge = Math.min(maxAgeMs, 1000 * 60 * 30);
+      const previewMaxAge = Math.max(60 * 1000, Math.min(maxAgeMs, 1000 * 60 * 30));
       for (const pe of pEntries) {
         if (!pe.isFile()) continue;
         const pPath = path.join(previewDir, pe.name);
@@ -348,29 +360,70 @@ export async function getOrBuildBundle(onLog = console.log, forceRebuild = false
     syncPublicToBundle(cachedBundleLocation, onLog);
     return cachedBundleLocation;
   }
-  const prevBundle = cachedBundleLocation;
-  onLog('[BUNDLER] Mempersiapkan bundle Remotion (Webpack/Rspack)...');
-  const bundleLocation = await bundle({
-    entryPoint: ENTRY_POINT,
-    publicDir: null,
-    onProgress: (p) => {
-      if (p % 25 === 0 || p === 100) {
-        onLog(`[BUNDLER] Progres bundling: ${p}%`);
-      }
-    },
-  });
-  cachedBundleLocation = bundleLocation;
-  lastBundleBuiltTime = Date.now();
-  if (prevBundle && prevBundle !== bundleLocation && fs.existsSync(prevBundle)) {
-    try {
-      detachBundlePublicJunction(prevBundle);
-      fs.rmSync(prevBundle, { recursive: true, force: true });
-    } catch (_) { }
+  if (inFlightBundlePromise && !forceRebuild) {
+    return inFlightBundlePromise;
   }
-  cleanupRemotionTemp({ maxAgeMs: 1000 * 60 * 60 * 2, onLog });
-  syncPublicToBundle(bundleLocation, onLog);
-  onLog('[BUNDLER] Bundle berhasil dibuat.');
-  return bundleLocation;
+  const prevBundle = cachedBundleLocation;
+  const buildStartedAt = Date.now();
+  inFlightBundlePromise = (async () => {
+    try {
+      onLog('[BUNDLER] Mempersiapkan bundle Remotion (Webpack/Rspack)...');
+      const bundleLocation = await bundle({
+        entryPoint: ENTRY_POINT,
+        publicDir: null,
+        onProgress: (p) => {
+          if (p % 25 === 0 || p === 100) {
+            onLog(`[BUNDLER] Progres bundling: ${p}%`);
+          }
+        },
+      });
+      cachedBundleLocation = bundleLocation;
+      lastBundleBuiltTime = buildStartedAt;
+      if (prevBundle && prevBundle !== bundleLocation && fs.existsSync(prevBundle)) {
+        setTimeout(() => {
+          try {
+            detachBundlePublicJunction(prevBundle);
+            fs.rmSync(prevBundle, { recursive: true, force: true });
+          } catch (_) { }
+        }, 15000).unref?.();
+      }
+      cleanupRemotionTemp({ maxAgeMs: 1000 * 60 * 60 * 2, onLog });
+      syncPublicToBundle(bundleLocation, onLog);
+      onLog('[BUNDLER] Bundle berhasil dibuat.');
+      return bundleLocation;
+    } finally {
+      inFlightBundlePromise = null;
+    }
+  })();
+  return inFlightBundlePromise;
+}
+
+function loadProductOrFrameProject(productOrId) {
+  if (typeof productOrId !== 'string') return productOrId;
+  try {
+    return loadProduct(productOrId);
+  } catch (firstErr) {
+    try {
+      return loadFrameProject(productOrId);
+    } catch (_) {
+      throw firstErr;
+    }
+  }
+}
+
+function resolveProjectCompositionProps(product, variantKey = 'v1', options = {}) {
+  if (product?.studioMode === 'frame') {
+    const resolved = resolveFrameVariantProps(product, variantKey, options);
+    return {
+      compositionId: 'FrameAffiliate',
+      ...resolved,
+    };
+  }
+  const resolved = resolveVariantProps(product, variantKey, options);
+  return {
+    compositionId: 'TikTokAffiliate',
+    ...resolved,
+  };
 }
 
 /**
@@ -389,7 +442,7 @@ export async function renderProductVariant({
   cancelSignal,
   cancelToken,
 }) {
-  const product = typeof productOrId === 'string' ? loadProduct(productOrId) : productOrId;
+  const product = loadProductOrFrameProject(productOrId);
   const config = loadConfig();
   const fps = fpsOverride ? parseInt(fpsOverride, 10) : (config.defaultFps || 60);
 
@@ -414,16 +467,19 @@ export async function renderProductVariant({
   onLog(`🎯 Kualitas: ${qualityLabel}`);
   onLog(`==================================================`);
 
-  // 1. Resolve props, auto-fit duration & captions
-  const { props, totalClipsSec, durationInFrames } = resolveVariantProps(product, variantKey, { fps });
-  onLog(`[PROPS] Durasi video: ${totalClipsSec.toFixed(1)}s (${durationInFrames} frames @ ${fps}fps)`);
+  // 1. Resolve props, auto-fit duration & captions (mendukung Mode 1 Storyboard & Mode 2 Bingkai Estetik)
+  const { compositionId, props, totalClipsSec, durationInFrames } = resolveProjectCompositionProps(product, variantKey, { fps });
+  onLog(`[PROPS] Komposisi: ${compositionId} · Durasi video: ${totalClipsSec.toFixed(1)}s (${durationInFrames} frames @ ${fps}fps)`);
 
   // 2. Build or reuse bundle & tautkan aset public/ via junction 0ms
   const bundleLocation = await getOrBuildBundle(onLog);
 
+  const isFrameStudio = compositionId === 'FrameAffiliate' || product?.studioMode === 'frame';
+  const targetOutDir = isFrameStudio ? path.join(OUT_DIR, 'video-bingkai') : OUT_DIR;
+
   // Ensure output directory exists
-  if (!fs.existsSync(OUT_DIR)) {
-    fs.mkdirSync(OUT_DIR, { recursive: true });
+  if (!fs.existsSync(targetOutDir)) {
+    fs.mkdirSync(targetOutDir, { recursive: true });
   }
 
   // Sanitize filename & tambahkan platform suffix agar tidak saling menimpa
@@ -432,8 +488,9 @@ export async function renderProductVariant({
   const vRegex = new RegExp(`\\s+${variantKey}(?:\\s*\\([^)]+\\))?$`, 'i');
   cleanProductName = cleanProductName.replace(vRegex, '').trim();
 
-  const outFileName = `${cleanProductName} ${variantKey}.mp4`;
-  const outputLocation = path.join(OUT_DIR, outFileName);
+  const baseOutFileName = isFrameStudio ? `${cleanProductName}.mp4` : `${cleanProductName} ${variantKey}.mp4`;
+  const outFileName = isFrameStudio ? `video-bingkai/${baseOutFileName}` : baseOutFileName;
+  const outputLocation = path.join(targetOutDir, baseOutFileName);
 
   onLog(`[RENDER] Menyimpan video ke: out/${outFileName}`);
 
@@ -455,13 +512,16 @@ export async function renderProductVariant({
   const cpuCount = os.cpus()?.length || 8;
   const optimalConcurrency = Math.max(4, Math.min(10, cpuCount > 4 ? cpuCount - 2 : 4));
 
+  const activeCancel = cancelSignal || cancelToken;
+
   await withSharedBrowser({ enableGpu, onLog }, async (puppeteerInstance) => {
     const composition = await selectComposition({
       serveUrl: bundleLocation,
-      id: 'TikTokAffiliate',
+      id: compositionId,
       inputProps: props,
       puppeteerInstance,
       chromiumOptions,
+      cancelSignal: activeCancel,
       timeoutInMilliseconds: REMOTION_TIMEOUT_MS,
     });
 
@@ -478,7 +538,7 @@ export async function renderProductVariant({
       concurrency: optimalConcurrency,
       offthreadVideoThreads: Math.max(2, Math.min(6, Math.floor(cpuCount / 2))),
       disallowParallelEncoding: false,
-      cancelSignal: cancelSignal || cancelToken,
+      cancelSignal: activeCancel,
       puppeteerInstance,
       chromiumOptions,
       timeoutInMilliseconds: REMOTION_TIMEOUT_MS,
@@ -558,31 +618,36 @@ export async function renderProductCover({
   onProgress = () => { },
 }) {
   onProgress({ step: 'sync', message: 'Menyiapkan desain cover...', percent: 20 });
-  const product = typeof productOrId === 'string' ? loadProduct(productOrId) : productOrId;
+  const product = loadProductOrFrameProject(productOrId);
   const config = loadConfig();
   const enableGpu = config.enableGpuRender !== false;
-  const { props } = resolveVariantProps(product, variantKey, { renderMode: 'cover' });
+  const { compositionId, props } = resolveProjectCompositionProps(product, variantKey, { renderMode: 'cover' });
 
   onProgress({ step: 'bundle', message: 'Mempersiapkan bundle Remotion...', percent: 45 });
   const bundleLocation = await getOrBuildBundle(onLog);
 
-  if (!fs.existsSync(OUT_DIR)) {
-    fs.mkdirSync(OUT_DIR, { recursive: true });
+  const isFrameStudio = compositionId === 'FrameAffiliate' || product?.studioMode === 'frame';
+  const targetOutDir = isFrameStudio ? path.join(OUT_DIR, 'video-bingkai') : OUT_DIR;
+  if (!fs.existsSync(targetOutDir)) {
+    fs.mkdirSync(targetOutDir, { recursive: true });
   }
 
   const rawTitle = customOutputName || product.name;
   let cleanProductName = rawTitle.replace(/[/\\?%*:|"<>]/g, '-').trim();
   const vRegex = new RegExp(`\\s+${variantKey}(?:\\s*\\([^)]+\\))?$`, 'i');
   cleanProductName = cleanProductName.replace(vRegex, '').trim();
-  const coverFileName = `${cleanProductName} ${variantKey}${platformSuffix}-cover.jpg`;
-  const coverLocation = path.join(OUT_DIR, coverFileName);
+  const baseCoverFileName = isFrameStudio
+    ? `${cleanProductName}-cover.jpg`
+    : `${cleanProductName} ${variantKey}${platformSuffix}-cover.jpg`;
+  const coverFileName = isFrameStudio ? `video-bingkai/${baseCoverFileName}` : baseCoverFileName;
+  const coverLocation = path.join(targetOutDir, baseCoverFileName);
   const chromiumOptions = enableGpu ? { gl: 'angle' } : { gl: null };
 
   await withSharedBrowser({ enableGpu, onLog }, async (puppeteerInstance) => {
     onProgress({ step: 'select', message: 'Memuat komposisi cover 1080x1920...', percent: 70 });
     const composition = await selectComposition({
       serveUrl: bundleLocation,
-      id: 'TikTokAffiliate',
+      id: compositionId,
       inputProps: props,
       puppeteerInstance,
       chromiumOptions,
@@ -627,13 +692,14 @@ export async function renderProductStill({
   onProgress = () => { },
 }) {
   onProgress({ step: 'sync', message: 'Menyelaraskan media & membaca props...', percent: 20 });
-  const product = typeof productOrId === 'string' ? loadProduct(productOrId) : productOrId;
+  const product = loadProductOrFrameProject(productOrId);
   const config = loadConfig();
   const enableGpu = config.enableGpuRender !== false;
   const chromiumOptions = enableGpu ? { gl: 'angle' } : { gl: null };
   const resolveOpts = {};
   if (renderMode) resolveOpts.renderMode = renderMode;
-  const { props } = resolveVariantProps(product, variantKey, resolveOpts);
+  const { compositionId, props } = resolveProjectCompositionProps(product, variantKey, resolveOpts);
+  if (ctaPlatform && compositionId === 'TikTokAffiliate') props.ctaPlatform = ctaPlatform;
   const targetFrame = renderMode === 'cover' ? 0 : parseInt(frame, 10);
 
   onProgress({ step: 'bundle', message: 'Mempersiapkan bundle Remotion (Webpack)...', percent: 45 });
@@ -648,7 +714,7 @@ export async function renderProductStill({
     onProgress({ step: 'select', message: 'Memuat komposisi video 1080x1920...', percent: 65 });
     const composition = await selectComposition({
       serveUrl: bundleLocation,
-      id: 'TikTokAffiliate',
+      id: compositionId,
       inputProps: props,
       puppeteerInstance,
       chromiumOptions,
