@@ -463,11 +463,23 @@ function buildAffiliateVideoRecordInput(targetFilename, uploadMeta = {}) {
   const candidateCoverPath = resolveOutFilePath(candidateCoverRel);
   const hasLocalCover = Boolean(candidateCoverPath && fs.existsSync(candidateCoverPath));
 
+  const p2MetaObj = {};
+  if (String(matchedProd?.productName2 || '').trim()) {
+    p2MetaObj.n = String(matchedProd.productName2).trim();
+  }
+  if (String(matchedProd?.productImageUrl2 || '').trim()) {
+    p2MetaObj.img = String(matchedProd.productImageUrl2).trim();
+  }
+  if (String(matchedProd?.productCategory2 || '').trim()) {
+    p2MetaObj.cat = String(matchedProd.productCategory2).trim();
+  }
+  const serializedP2Meta = Object.keys(p2MetaObj).length > 0 ? `p2:${JSON.stringify(p2MetaObj)}` : '';
+
   return {
     title: isInstagramTarget ? (matchedProd?.name || parsed.baseProductName) : parsed.cleanTitle,
     product_name: matchedProd?.name || parsed.baseProductName,
     variant_key: isInstagramTarget ? '' : parsed.variantKey,
-    variant_title: isInstagramTarget ? '' : (variantObj?.title || ''),
+    variant_title: isInstagramTarget ? serializedP2Meta : (variantObj?.title || ''),
     platform_target: resolvedPlatformTarget,
     watermark_text: variantObj?.watermarkText || variantObj?.bottomWatermark || defaultWatermark,
     is_uploaded: false,
@@ -715,61 +727,153 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
   }
   let workingItems = Array.isArray(existingRows) ? [...existingRows] : [];
 
-  async function syncSpillDirect(record, currentSpillId = '') {
-    const affUrl = String(record.affiliate_url || '').trim();
-    const curId = String(record.spill_id || currentSpillId || '').trim();
-    if (!affUrl) return curId;
+  function parseDualList(raw) {
+    return String(raw || '')
+      .split(/\r?\n|\|/)
+      .map(s => s.trim())
+      .filter(Boolean)
+      .slice(0, 2);
+  }
 
-    const cleanTitle = String(record.product_name || record.title || 'Produk')
+  function parseSpillIdList(raw) {
+    const seen = new Set();
+    const out = [];
+    for (const part of String(raw || '').split(/[,\r\n|]+/)) {
+      const clean = part.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+        if (out.length >= 2) break;
+      }
+    }
+    return out;
+  }
+
+  function parseP2Meta(variantTitle) {
+    const raw = String(variantTitle || '').trim();
+    if (!raw.startsWith('p2:')) return { name: '', imageUrl: '', category: '' };
+    try {
+      const obj = JSON.parse(raw.slice(3));
+      return {
+        name: typeof obj?.n === 'string' ? obj.n.trim() : '',
+        imageUrl: typeof obj?.img === 'string' ? obj.img.trim() : '',
+        category: typeof obj?.cat === 'string' ? obj.cat.trim() : '',
+      };
+    } catch {
+      return { name: '', imageUrl: '', category: '' };
+    }
+  }
+
+  function applySpillNumbersToCaption(caption, spillIdRaw) {
+    const clean = String(caption || '').trim();
+    const formatted = parseSpillIdList(spillIdRaw).join(' & ');
+    if (!clean || !formatted) return clean;
+    return clean.replace(/\[(NO|NOMOR)\]/gi, formatted);
+  }
+
+  async function syncSpillDirect(record, currentSpillId = '') {
+    const shopeeUrls = parseDualList(record.affiliate_url);
+    const secondaryUrls = parseDualList(record.secondary_affiliate_url);
+    const existingIds = parseSpillIdList(record.spill_id || currentSpillId);
+
+    const sp1 = shopeeUrls[0] || '';
+    const sp2 = shopeeUrls[1] || '';
+    const tp1 = secondaryUrls[0] || '';
+    const tp2 = secondaryUrls[1] || '';
+
+    const url1Primary = sp1 || tp1;
+    const url1Secondary = sp1 ? tp1 : '';
+    const url2Primary = sp2 || tp2;
+    const url2Secondary = sp2 ? tp2 : '';
+
+    if (!url1Primary && !url2Primary) return existingIds.join(',');
+
+    const cleanTitle1 = String(record.product_name || record.title || 'Produk')
       .replace(/\s+v\d+$/i, '')
       .trim();
     const shortNote = Array.from(String(record.caption_notes || '').replace(/\s+/g, ' ').trim())
       .slice(0, 140)
       .join('')
       .trim();
+    const cat1 = String(record.product_category || '').trim();
+    const img1 = String(record.product_image_url || record.gdrive_thumbnail_url || '').trim();
+    const p2 = parseP2Meta(record.variant_title);
 
-    const baseArgs = {
-      p_spill_id: curId || null,
-      p_title: cleanTitle,
-      p_note: shortNote,
-      p_category: String(record.product_category || '').trim() || null,
-      p_price: String(record.product_price || '').trim() || null,
-      p_shopee_url: affUrl,
-      p_image_url: String(record.gdrive_thumbnail_url || '').trim() || null,
-      p_is_published: false,
-    };
-    const secUrl = String(record.secondary_affiliate_url || '').trim() || null;
-
-    try {
-      const rpcRes = await supabaseRestRequest(
-        creds,
-        'POST',
-        'rpc/upsert_spill_from_catalog',
-        { ...baseArgs, p_secondary_url: secUrl }
-      );
-      return typeof rpcRes === 'string' && rpcRes.trim() ? rpcRes.trim() : curId;
-    } catch (rpcErr) {
-      if (String(rpcErr.message || '').includes('p_secondary_url')) {
-        try {
-          const fallbackRes = await supabaseRestRequest(
-            creds,
-            'POST',
-            'rpc/upsert_spill_from_catalog',
-            baseArgs
-          );
-          return typeof fallbackRes === 'string' && fallbackRes.trim() ? fallbackRes.trim() : curId;
-        } catch (fallbackErr) {
-          if (typeof logFn === 'function') {
-            logFn(`[SPILL SYNC WARN] ${fallbackErr.message}`);
+    async function upsertOneSpill({ id, title, category, primaryUrl, secondaryUrl, imageUrl }) {
+      if (!primaryUrl) return id;
+      const baseArgs = {
+        p_spill_id: id || null,
+        p_title: title,
+        p_note: shortNote,
+        p_category: category || null,
+        p_price: String(record.product_price || '').trim() || null,
+        p_shopee_url: primaryUrl,
+        p_image_url: imageUrl || null,
+        p_is_published: false,
+      };
+      const secUrl = secondaryUrl || null;
+      try {
+        const rpcRes = await supabaseRestRequest(
+          creds,
+          'POST',
+          'rpc/upsert_spill_from_catalog',
+          { ...baseArgs, p_secondary_url: secUrl }
+        );
+        return typeof rpcRes === 'string' && rpcRes.trim() ? rpcRes.trim() : id;
+      } catch (rpcErr) {
+        if (String(rpcErr.message || '').includes('p_secondary_url')) {
+          try {
+            const fallbackRes = await supabaseRestRequest(
+              creds,
+              'POST',
+              'rpc/upsert_spill_from_catalog',
+              baseArgs
+            );
+            return typeof fallbackRes === 'string' && fallbackRes.trim() ? fallbackRes.trim() : id;
+          } catch (fallbackErr) {
+            if (typeof logFn === 'function') {
+              logFn(`[SPILL SYNC WARN] ${fallbackErr.message}`);
+            }
+            return id;
           }
-          return curId;
         }
+        if (typeof logFn === 'function') {
+          logFn(`[SPILL SYNC WARN] ${rpcErr.message}`);
+        }
+        return id;
       }
-      if (typeof logFn === 'function') {
-        logFn(`[SPILL SYNC WARN] ${rpcErr.message}`);
-      }
-      return curId;
     }
+
+    const syncedIds = [];
+    if (url1Primary) {
+      const id1 = await upsertOneSpill({
+        id: existingIds[0] || '',
+        title: cleanTitle1,
+        category: cat1,
+        primaryUrl: url1Primary,
+        secondaryUrl: url1Secondary,
+        imageUrl: img1,
+      });
+      if (id1) syncedIds.push(id1);
+    } else if (existingIds[0]) {
+      syncedIds.push(existingIds[0]);
+    }
+
+    if (url2Primary) {
+      const id2 = await upsertOneSpill({
+        id: existingIds[1] || '',
+        title: p2.name || `${cleanTitle1} (Produk 2)`,
+        category: p2.category || cat1,
+        primaryUrl: url2Primary,
+        secondaryUrl: url2Secondary,
+        imageUrl: p2.imageUrl || img1,
+      });
+      if (id2) syncedIds.push(id2);
+    } else if (existingIds[1]) {
+      syncedIds.push(existingIds[1]);
+    }
+
+    return syncedIds.join(',');
   }
 
   let insertedCount = 0;
@@ -810,7 +914,10 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
           product_category: incoming.product_category || existing.product_category || '',
           product_price: incoming.product_price || existing.product_price || '',
           gdrive_thumbnail_url: incoming.gdrive_thumbnail_url || existing.gdrive_thumbnail_url || '',
-          caption_notes: existing.caption_notes || incoming.caption_notes || '',
+          caption_notes: applySpillNumbersToCaption(
+          existing.caption_notes || incoming.caption_notes || '',
+          syncedSpillId || existing.spill_id || ''
+        ),
         },
         incoming.spill_id || existing.spill_id || ''
       );
@@ -828,7 +935,10 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
         studio_product_id: incoming.studio_product_id || existing.studio_product_id || '',
         studio_video_filename: incoming.studio_video_filename || existing.studio_video_filename || '',
         studio_cover_filename: incoming.studio_cover_filename || existing.studio_cover_filename || '',
-        caption_notes: existing.caption_notes || incoming.caption_notes || '',
+        caption_notes: applySpillNumbersToCaption(
+          existing.caption_notes || incoming.caption_notes || '',
+          syncedSpillId || existing.spill_id || ''
+        ),
         affiliate_url: mergedAffiliateUrl,
         secondary_affiliate_url: mergedSecondaryUrl,
         product_category: incoming.product_category || existing.product_category || '',
@@ -873,6 +983,10 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
       const syncedSpillId = await syncSpillDirect(incoming, incoming.spill_id || '');
       const insertPayload = {
         ...incoming,
+        caption_notes: applySpillNumbersToCaption(
+          incoming.caption_notes || '',
+          syncedSpillId || incoming.spill_id || ''
+        ),
         spill_id: syncedSpillId || incoming.spill_id || '',
         catalog_code: catalogCode,
       };
@@ -4578,6 +4692,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname === '/app.js') {
     serveStaticFile(req, res, path.join(WEB_DIR, 'app.js'), 'application/javascript; charset=utf-8');
+    return;
+  }
+  // Modul template hook + warna otomatis (dipakai bersama oleh web preview dan render Remotion)
+  if (pathname === '/hook-templates.js') {
+    serveStaticFile(req, res, path.join(WEB_DIR, 'hook-templates.js'), 'application/javascript; charset=utf-8');
     return;
   }
   if (pathname === '/favicon.svg' || pathname === '/favicon.ico') {

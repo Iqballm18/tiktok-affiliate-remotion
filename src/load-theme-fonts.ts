@@ -10,7 +10,7 @@ import { continueRender, delayRender } from 'remotion';
  * Jika offline / gagal, render tetap lanjut memakai font cadangan (tidak crash).
  */
 const FONT_CSS_URL =
-    'https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,600;0,6..96,700;1,6..96,600&family=Caveat:wght@600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600;1,700&family=DM+Serif+Display:ital@0;1&family=Dancing+Script:wght@600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Instrument+Serif:ital@0;1&family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=block';
+    'https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Bodoni+Moda:ital,opsz,wght@0,6..96,600;0,6..96,700;1,6..96,600&family=Caveat:wght@600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600;1,700&family=DM+Sans:ital,opsz,wght@0,9..40,600;0,9..40,700;0,9..40,800;1,9..40,600&family=DM+Serif+Display:ital@0;1&family=Dancing+Script:wght@600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Instrument+Serif:ital@0;1&family=Inter:wght@500;600;700;800;900&family=JetBrains+Mono:wght@700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=block';
 
 let started = false;
 
@@ -49,6 +49,9 @@ export const loadThemeFonts = (): void => {
             document.fonts.load('700 48px "Caveat"'),
             document.fonts.load('700 48px "Dancing Script"'),
             document.fonts.load('700 48px "Plus Jakarta Sans"'),
+            document.fonts.load('800 48px "Plus Jakarta Sans"'),
+            document.fonts.load('700 32px "DM Sans"'),
+            document.fonts.load('400 48px "Bebas Neue"'),
         ])
             .then(finish, finish);
     };

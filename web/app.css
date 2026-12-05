@@ -6962,7 +6962,55 @@ body[data-studio-submode="frame"] #btnOpenBatchModal {
 }
 
 .frame-wm-style-panel {
-  margin-top: 4px;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.frame-wm-font-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+}
+
+.frame-wm-font-grid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.frame-wm-font-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border-control);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.frame-wm-font-chip:hover {
+  border-color: var(--text-muted);
+  color: var(--text-main);
+}
+
+.frame-wm-font-chip.active {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: var(--signal-soft);
 }
 
 .frame-enhance-btn {
@@ -7074,13 +7122,13 @@ body[data-studio-submode="frame"] #btnOpenBatchModal {
 /* Pemilih Visual Gaya Tulisan Hook (10 Style) */
 .frame-hook-style-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 
 @media (max-width: 640px) {
   .frame-hook-style-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -7200,6 +7248,78 @@ body[data-studio-submode="frame"] #btnOpenBatchModal {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+
+/* Galeri template hook: tab kategori + chip berpratinjau langsung di background aktif */
+.frame-hook-cat-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.frame-hook-cat-tab {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border-control);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.frame-hook-cat-tab:hover {
+  color: var(--text-main);
+}
+
+.frame-hook-cat-tab.active {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.fhs-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 6px;
+  background-size: cover;
+  background-position: center;
+}
+
+.fhs-hook {
+  display: block;
+  max-width: 96%;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.frame-auto-info {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.fai-dot {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid var(--border-control);
+}
+
+.fai-text {
+  min-width: 0;
 }
 
 /* Galeri Gambar Visual untuk Background Foto Sendiri */
@@ -7366,6 +7486,10 @@ body[data-studio-submode="frame"] #btnOpenBatchModal {
   border-radius: var(--radius-control);
 }
 
+.frame-hook-accent-row {
+  margin-top: 6px;
+}
+
 .frame-size-control {
   display: flex;
   align-items: center;
@@ -7409,6 +7533,7 @@ body[data-studio-submode="frame"] #btnOpenBatchModal {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
 
@@ -7450,14 +7575,53 @@ body[data-studio-submode="frame"] #btnOpenBatchModal {
   box-shadow: 0 0 0 1px var(--signal);
 }
 
-.frame-color-picker-mini {
-  width: 24px;
+.frame-color-custom-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   height: 24px;
-  padding: 1px;
-  border-radius: 6px;
+  padding: 0 8px 0 6px;
+  border-radius: 99px;
   border: 1px solid var(--border-control);
   background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
   cursor: pointer;
+  overflow: hidden;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.frame-color-custom-btn:hover {
+  border-color: var(--text-muted);
+  color: var(--text-main);
+}
+
+.frame-color-custom-btn.active {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.frame-color-wheel-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: conic-gradient(#ef4444, #f59e0b, #10b981, #38bdf8, #8b5cf6, #ec4899, #ef4444);
+}
+
+.frame-color-native-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
 }
 
 /* Watermark 1 Baris */

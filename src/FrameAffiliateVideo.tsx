@@ -10,6 +10,7 @@ import {
 } from 'remotion';
 import { z } from 'zod';
 import { loadThemeFonts } from './load-theme-fonts';
+import * as HookTemplates from '../web/hook-templates.js';
 
 export const frameAffiliateSchema = z.object({
   fps: z.number().optional(),
@@ -41,28 +42,14 @@ export const frameAffiliateSchema = z.object({
 
   // Hook di atas bingkai video
   hookText: z.string().default('Kembaran sweater\nw/ my bestie'),
-  hookFont: z
-    .enum([
-      'serif_editorial',
-      'italic_grace',
-      'bodoni_vogue',
-      'dm_serif',
-      'fraunces_soft',
-      'handwritten_note',
-      'coquette_script',
-      'clean_sans',
-      'soft_pill',
-      'dark_pill',
-      // Legacy keys tetap diterima agar proyek lama tidak error saat render
-      'playfair_luxe',
-      'glass_frosted',
-      'outline_bold',
-      'cream_tag',
-      'highlight_marker',
-    ])
-    .default('serif_editorial'),
+  // Id template hook (24 template, lihat web/hook-templates.js). Kunci lama otomatis dipetakan.
+  hookFont: z.string().default('serif_editorial'),
   hookColor: z.string().default(''),
+  hookAccentColor: z.string().default(''),
   autoHookColor: z.string().optional(),
+  // Palet Auto hasil analisis background (dihitung di web studio). Kosong = dihitung ulang dari preset.
+  autoHookPalette: z.record(z.string(), z.unknown()).optional(),
+  autoWmPalette: z.record(z.string(), z.unknown()).optional(),
   hookSize: z.number().min(28).max(96).default(58),
   hookAnimation: z.enum(['soft_float', 'gentle_pop', 'fade_in', 'static']).default('static'),
 
@@ -76,6 +63,7 @@ export const frameAffiliateSchema = z.object({
 
   // Watermark bawah & tengah transparan anti-repost
   bottomWatermark: z.string().default('@spillbyna'),
+  bottomWatermarkFont: z.string().default('clean'),
   bottomWatermarkColor: z.string().default(''),
   autoWatermarkColor: z.string().optional(),
   bottomWatermarkSize: z.number().min(18).max(56).default(29),
@@ -102,6 +90,7 @@ export const defaultFrameAffiliateProps: FrameAffiliateProps = {
   hookText: 'Kembaran sweater\nw/ my bestie',
   hookFont: 'serif_editorial',
   hookColor: '',
+  hookAccentColor: '',
   hookSize: 58,
   hookAnimation: 'static',
   frameWidthPct: 85,
@@ -111,6 +100,7 @@ export const defaultFrameAffiliateProps: FrameAffiliateProps = {
   frameShadow: 'soft',
   frameOffsetY: 24,
   bottomWatermark: '@spillbyna',
+  bottomWatermarkFont: 'clean',
   bottomWatermarkColor: '',
   bottomWatermarkSize: 29,
   centerWatermark: '@spillbyna',
@@ -224,16 +214,6 @@ function resolveAspectRatio(aspect: FrameAffiliateProps['frameAspect']): number 
   }
 }
 
-function isDarkHexColor(hex: string): boolean {
-  const clean = String(hex || '').trim().replace('#', '');
-  if (clean.length !== 6) return false;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
-  return 0.299 * r + 0.587 * g + 0.114 * b < 145;
-}
-
 export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
   loadThemeFonts();
 
@@ -241,17 +221,23 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
   const isCover = props.renderMode === 'cover';
 
   const presetInfo = PRESET_STYLES[props.bgPreset] || PRESET_STYLES.satin_blush;
-  const explicitHookColor = (props.hookColor && props.hookColor.trim()) || '';
-  const autoHookFallback =
-    (props.autoHookColor && props.autoHookColor.trim()) ||
-    (props.bgMode === 'blur_video' || props.bgMode === 'custom_video' ? '#FFFFFF' : presetInfo.defaultHookColor);
-  const resolvedHookColor = explicitHookColor || autoHookFallback;
-
-  const autoWmFallback =
-    (props.autoWatermarkColor && props.autoWatermarkColor.trim()) ||
-    (props.bgMode === 'blur_video' || props.bgMode === 'custom_video' ? '#FFFFFF' : presetInfo.defaultWatermarkColor);
-  const resolvedBottomWmColor =
-    (props.bottomWatermarkColor && props.bottomWatermarkColor.trim()) || autoWmFallback;
+  // Warna Auto: palet dari web studio (hasil sampling background asli: foto/video/preset).
+  // Bila tidak ada (render CLI / proyek lama) dihitung dari preset memakai mesin yang sama.
+  const fallbackPalettes = HookTemplates.fallbackPalettes(props as unknown as Record<string, unknown>);
+  const hookPalette =
+    props.autoHookPalette && (props.autoHookPalette as { v?: number }).v
+      ? (props.autoHookPalette as unknown as HookTemplates.HookPalette)
+      : fallbackPalettes.hook;
+  const wmPalette =
+    props.autoWmPalette && (props.autoWmPalette as { v?: number }).v
+      ? (props.autoWmPalette as unknown as HookTemplates.HookPalette)
+      : fallbackPalettes.wm;
+  const bottomWmStyle = HookTemplates.watermarkStyle(
+    wmPalette,
+    props.bottomWatermarkColor || '',
+    1,
+    props.bottomWatermarkFont || 'clean',
+  );
 
   // Dimensi bingkai video tengah (pertahankan rasio aspek asli agar video tidak ter-crop/zoom)
   const clampedWidthPct = Math.max(48, Math.min(92, props.frameWidthPct || 85));
@@ -299,133 +285,19 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
         ? '0 16px 42px rgba(42, 28, 26, 0.16), 0 4px 14px rgba(42, 28, 26, 0.08)'
         : 'none';
 
-  // Tipografi Hook
-  const getHookTypography = (): React.CSSProperties => {
-    const baseSize = props.hookSize || 58;
-    const textGlow = isDarkHexColor(resolvedHookColor)
-      ? '0 2px 18px rgba(255, 255, 255, 0.65)'
-      : '0 2px 14px rgba(0, 0, 0, 0.45)';
-    switch (props.hookFont) {
-      case 'italic_grace':
-        return {
-          fontFamily: '"Instrument Serif", Georgia, serif',
-          fontWeight: 400,
-          fontStyle: 'italic',
-          fontSize: Math.round(baseSize * 1.12),
-          lineHeight: 1.12,
-          letterSpacing: '0em',
-          color: resolvedHookColor,
-          textShadow: textGlow,
-        };
-      case 'bodoni_vogue':
-        return {
-          fontFamily: '"Bodoni Moda", Georgia, serif',
-          fontWeight: 600,
-          fontSize: Math.round(baseSize * 0.96),
-          lineHeight: 1.16,
-          letterSpacing: '-0.01em',
-          color: resolvedHookColor,
-          textShadow: textGlow,
-        };
-      case 'dm_serif':
-      case 'playfair_luxe':
-        return {
-          fontFamily: '"DM Serif Display", Georgia, serif',
-          fontWeight: 400,
-          fontSize: Math.round(baseSize * 0.98),
-          lineHeight: 1.16,
-          letterSpacing: '-0.005em',
-          color: resolvedHookColor,
-          textShadow: textGlow,
-        };
-      case 'fraunces_soft':
-      case 'cream_tag':
-        return {
-          fontFamily: '"Fraunces", Georgia, serif',
-          fontWeight: 600,
-          fontSize: Math.round(baseSize * 0.92),
-          lineHeight: 1.18,
-          letterSpacing: '-0.01em',
-          color: resolvedHookColor,
-          textShadow: textGlow,
-        };
-      case 'handwritten_note':
-        return {
-          fontFamily: '"Caveat", cursive',
-          fontWeight: 700,
-          fontSize: Math.round(baseSize * 1.22),
-          lineHeight: 1.08,
-          letterSpacing: '0.005em',
-          color: resolvedHookColor,
-          textShadow: textGlow,
-        };
-      case 'coquette_script':
-        return {
-          fontFamily: '"Dancing Script", cursive',
-          fontWeight: 700,
-          fontSize: Math.round(baseSize * 1.16),
-          lineHeight: 1.14,
-          letterSpacing: '0em',
-          color: resolvedHookColor,
-          textShadow: textGlow,
-        };
-      case 'clean_sans':
-      case 'outline_bold':
-      case 'highlight_marker':
-        return {
-          fontFamily: '"Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-          fontWeight: 700,
-          fontSize: Math.round(baseSize * 0.86),
-          lineHeight: 1.22,
-          letterSpacing: '-0.02em',
-          color: resolvedHookColor,
-          textShadow: textGlow,
-        };
-      case 'soft_pill':
-        return {
-          fontFamily: '"Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-          fontWeight: 700,
-          fontSize: Math.round(baseSize * 0.78),
-          lineHeight: 1.3,
-          letterSpacing: '-0.015em',
-          color: explicitHookColor || '#292220',
-          backgroundColor: 'rgba(255, 255, 255, 0.92)',
-          padding: '16px 34px',
-          borderRadius: 28,
-          boxShadow: '0 10px 28px rgba(36, 24, 22, 0.12)',
-        };
-      case 'dark_pill':
-        return {
-          fontFamily: '"Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-          fontWeight: 700,
-          fontSize: Math.round(baseSize * 0.78),
-          lineHeight: 1.3,
-          letterSpacing: '-0.015em',
-          color: explicitHookColor || '#FAF7F2',
-          backgroundColor: 'rgba(20, 18, 18, 0.86)',
-          padding: '16px 34px',
-          borderRadius: 28,
-          boxShadow: '0 12px 30px rgba(0, 0, 0, 0.28)',
-        };
-      case 'serif_editorial':
-      case 'glass_frosted':
-      default:
-        return {
-          fontFamily: '"Cormorant Garamond", Georgia, serif',
-          fontWeight: 600,
-          fontSize: Math.round(baseSize * 1.06),
-          lineHeight: 1.16,
-          letterSpacing: '-0.005em',
-          color: resolvedHookColor,
-          textShadow: textGlow,
-        };
-    }
-  };
-
+  // Template Hook (24 gaya) dari modul bersama, identik dengan pratinjau web studio
   const hookLines = String(props.hookText || '')
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l, idx, arr) => l.length > 0 || arr.length === 1);
+  const hookRender = HookTemplates.render(props.hookFont, {
+    lines: hookLines,
+    size: props.hookSize || 58,
+    scale: 1,
+    palette: hookPalette,
+    userColor: props.hookColor || '',
+    accentColor: props.hookAccentColor || '',
+  });
 
   const hasValidMainVideo = Boolean(props.videoSrc && !props.isPlaceholder);
 
@@ -499,15 +371,22 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
             style={{
               maxWidth: 920,
               marginBottom: 34,
-              textAlign: 'center',
               opacity: hookOpacity,
-              transform: `translateY(${hookTranslateY}px) scale(${hookScale})`,
-              ...getHookTypography(),
+              ...(hookRender.box as React.CSSProperties),
+              transform: [`translateY(${hookTranslateY}px) scale(${hookScale})`, (hookRender.box as React.CSSProperties).transform]
+                .filter(Boolean)
+                .join(' '),
             }}
           >
-            {hookLines.map((line, i) => (
+            {hookRender.lines.map((line, i) => (
               <div key={i} style={{ whiteSpace: 'pre-wrap' }}>
-                {line}
+                <span style={line.style as React.CSSProperties}>
+                  {line.parts.map((part, j) => (
+                    <span key={j} style={part.style as React.CSSProperties | undefined}>
+                      {part.text}
+                    </span>
+                  ))}
+                </span>
               </div>
             ))}
           </div>
@@ -571,10 +450,12 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
             >
               <span
                 style={{
-                  fontFamily: 'Inter, -apple-system, sans-serif',
-                  fontWeight: 600,
-                  fontSize: Math.round((props.bottomWatermarkSize || 29) * 1.04),
-                  letterSpacing: '0.02em',
+                  fontFamily: bottomWmStyle.fontFamily,
+                  fontWeight: bottomWmStyle.fontWeight,
+                  fontStyle: bottomWmStyle.fontStyle as React.CSSProperties['fontStyle'],
+                  fontSize: Math.round((props.bottomWatermarkSize || 29) * bottomWmStyle.fontScale * 1.04),
+                  letterSpacing: bottomWmStyle.letterSpacing,
+                  textTransform: bottomWmStyle.textTransform as React.CSSProperties['textTransform'],
                   color: `rgba(255, 255, 255, ${props.centerWatermarkOpacity})`,
                   textShadow: `0 1px 6px rgba(0, 0, 0, ${Math.min(0.35, props.centerWatermarkOpacity)})`,
                   userSelect: 'none',
@@ -591,14 +472,14 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
           <div
             style={{
               marginTop: 26,
-              fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-              fontWeight: 600,
-              fontSize: props.bottomWatermarkSize || 29,
-              letterSpacing: '0.01em',
-              color: resolvedBottomWmColor,
-              textShadow: presetInfo.isDark
-                ? '0 2px 10px rgba(0, 0, 0, 0.5)'
-                : '0 1px 10px rgba(120, 88, 84, 0.28)',
+              fontFamily: bottomWmStyle.fontFamily,
+              fontWeight: bottomWmStyle.fontWeight,
+              fontStyle: bottomWmStyle.fontStyle as React.CSSProperties['fontStyle'],
+              fontSize: Math.round((props.bottomWatermarkSize || 29) * bottomWmStyle.fontScale),
+              letterSpacing: bottomWmStyle.letterSpacing,
+              textTransform: bottomWmStyle.textTransform as React.CSSProperties['textTransform'],
+              color: bottomWmStyle.color,
+              textShadow: bottomWmStyle.textShadow,
               textAlign: 'center',
             }}
           >

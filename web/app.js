@@ -10196,80 +10196,153 @@
   let frameAutoSaveTimer = null;
   let isLoadingFrameForm = false;
   let frameCustomHookColorActive = false;
+  let frameCustomHookAccentActive = false;
   let frameCustomBottomWmColorActive = false;
-  const frameBgLumaCache = new Map();
+  // -------------------------------------------------------------------------
+  // WARNA OTOMATIS (AUTO) HOOK & WATERMARK
+  // Mengukur piksel background di ZONA tempat teks benar-benar berada (bukan sekadar
+  // bagian atas gambar), lalu mesin di hook-templates.js memilih warna berdasarkan rasio
+  // kontras WCAG. Untuk video: beberapa frame disampel, dipilih warna yang aman di semuanya.
+  // -------------------------------------------------------------------------
+  const HT = window.HookTemplates;
+  const FRAME_BG_SAMPLE_W = 108;
+  const FRAME_BG_SAMPLE_H = 192;
+  const frameBgPixelCache = new Map(); // kunci background -> { frames: [{data,w,h}] }
+  const frameBgPixelPending = new Set();
+  let frameHookGallerySig = '';
+  let frameHookCat = '';
 
-  function isDarkHexColor(hex) {
-    const clean = String(hex || '').trim().replace('#', '');
-    if (clean.length !== 6) return false;
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
-    return (0.299 * r + 0.587 * g + 0.114 * b) < 145;
+  function frameBgKey(v) {
+    if (v?.bgMode === 'custom_image' && v.bgCustomSrc) return `img|${v.bgCustomSrc}`;
+    if (v?.bgMode === 'custom_video' && v.bgCustomSrc) return `vid|${v.bgCustomSrc}`;
+    if (v?.bgMode === 'blur_video' && v.videoSrc) {
+      return `blur|${v.videoSrc}|${Number(v.startSec) || 0}|${Number(v.endSec) || 0}`;
+    }
+    return '';
   }
 
-  function sampleCustomBgZones(imgEl, cacheKey) {
-    if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return null;
-    if (frameBgLumaCache.has(cacheKey)) return frameBgLumaCache.get(cacheKey);
-    try {
-      const w = 32;
-      const h = 48;
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return null;
-      ctx.drawImage(imgEl, 0, 0, w, h);
-      const avgLuma = (yStart, yEnd) => {
-        const data = ctx.getImageData(0, yStart, w, Math.max(1, yEnd - yStart)).data;
-        let sum = 0;
-        const count = data.length / 4;
-        for (let i = 0; i < data.length; i += 4) {
-          sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-        }
-        return count > 0 ? sum / count : 200;
-      };
-      const topLuma = avgLuma(0, Math.round(h * 0.22));
-      const bottomLuma = avgLuma(Math.round(h * 0.78), h);
-      const result = {
-        topDark: topLuma < 148,
-        bottomDark: bottomLuma < 148,
-      };
-      frameBgLumaCache.set(cacheKey, result);
-      return result;
-    } catch (_) {
-      return null;
-    }
+  function drawCoverToCtx(ctx, src, sw, sh, zoom) {
+    const s = Math.max(FRAME_BG_SAMPLE_W / sw, FRAME_BG_SAMPLE_H / sh) * (zoom || 1);
+    ctx.drawImage(src, (FRAME_BG_SAMPLE_W - sw * s) / 2, (FRAME_BG_SAMPLE_H - sh * s) / 2, sw * s, sh * s);
   }
 
-  function resolveAutoFrameColors(v, presetInfo) {
-    if (v?.bgMode === 'blur_video') {
-      return { isDark: true, hookColor: '#FFFFFF', wmColor: '#FFFFFF', hookShadowDark: true, wmShadowDark: true };
-    }
-    if (v?.bgMode === 'custom_image' && v?.bgCustomSrc) {
-      const targetUrl = `/public/${encodePublicPath(v.bgCustomSrc)}`;
-      const sampled = frameBgLumaCache.get(targetUrl);
-      if (sampled) {
-        return {
-          isDark: sampled.topDark,
-          hookColor: sampled.topDark ? '#FFFFFF' : '#2B211E',
-          wmColor: sampled.bottomDark ? '#FFFFFF' : '#2B211E',
-          hookShadowDark: sampled.topDark,
-          wmShadowDark: sampled.bottomDark,
-        };
+  function snapshotSampleCanvas(ctx) {
+    const img = ctx.getImageData(0, 0, FRAME_BG_SAMPLE_W, FRAME_BG_SAMPLE_H);
+    return { data: img.data, w: FRAME_BG_SAMPLE_W, h: FRAME_BG_SAMPLE_H };
+  }
+
+  function waitMediaEvent(el, okEvent, ms) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { cleanup(); reject(new Error('timeout')); }, ms);
+      const ok = () => { cleanup(); resolve(); };
+      const bad = () => { cleanup(); reject(new Error('media error')); };
+      function cleanup() {
+        clearTimeout(timer);
+        el.removeEventListener(okEvent, ok);
+        el.removeEventListener('error', bad);
       }
-      return { isDark: true, hookColor: '#FFFFFF', wmColor: '#FFFFFF', hookShadowDark: true, wmShadowDark: true };
+      el.addEventListener(okEvent, ok);
+      el.addEventListener('error', bad);
+    });
+  }
+
+  async function sampleFrameBgFrames(v) {
+    const canvas = document.createElement('canvas');
+    canvas.width = FRAME_BG_SAMPLE_W;
+    canvas.height = FRAME_BG_SAMPLE_H;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const frames = [];
+
+    if (v.bgMode === 'custom_image') {
+      const img = new Image();
+      img.src = `/public/${encodePublicPath(v.bgCustomSrc)}`;
+      await img.decode();
+      drawCoverToCtx(ctx, img, img.naturalWidth, img.naturalHeight, 1);
+      frames.push(snapshotSampleCanvas(ctx));
+      return frames;
     }
-    if (v?.bgMode === 'custom_video') {
-      return { isDark: true, hookColor: '#FFFFFF', wmColor: '#FFFFFF', hookShadowDark: true, wmShadowDark: true };
+
+    // custom_video / blur_video: ambil 4 titik waktu supaya warna aman di seluruh durasi
+    const isBlur = v.bgMode === 'blur_video';
+    const rel = isBlur ? v.videoSrc : v.bgCustomSrc;
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.src = `/public/${encodePublicPath(rel)}`;
+    await waitMediaEvent(video, 'loadeddata', 8000);
+    const dur = Number.isFinite(video.duration) ? video.duration : 0;
+    const t0 = isBlur ? Math.min(Number(v.startSec) || 0, Math.max(0, dur - 0.2)) : 0;
+    const t1 = isBlur ? Math.min(Number(v.endSec) || dur, dur) : dur;
+    const span = Math.max(0.2, t1 - t0);
+    for (const f of [0.05, 0.3, 0.55, 0.8]) {
+      const t = Math.min(Math.max(0, t0 + span * f), Math.max(0, dur - 0.05));
+      try {
+        video.currentTime = t;
+        await waitMediaEvent(video, 'seeked', 4000);
+      } catch (_) { continue; }
+      ctx.clearRect(0, 0, FRAME_BG_SAMPLE_W, FRAME_BG_SAMPLE_H);
+      drawCoverToCtx(ctx, video, video.videoWidth || 1080, video.videoHeight || 1920, isBlur ? 1.12 : 1);
+      frames.push(snapshotSampleCanvas(ctx));
+    }
+    video.removeAttribute('src');
+    video.load();
+    return frames;
+  }
+
+  async function ensureFrameBgPixels(v) {
+    const key = frameBgKey(v);
+    if (!key || frameBgPixelCache.has(key) || frameBgPixelPending.has(key)) return;
+    frameBgPixelPending.add(key);
+    try {
+      frameBgPixelCache.set(key, { frames: await sampleFrameBgFrames(v) });
+    } catch (_) {
+      frameBgPixelCache.set(key, { frames: [], failed: true });
+    } finally {
+      frameBgPixelPending.delete(key);
+    }
+    renderFrameLiveStage();
+  }
+
+  /** Palet Auto untuk hook & watermark berdasarkan background aktif (sinkron, memakai cache piksel). */
+  function computeFrameAutoPalettes(v) {
+    const dim = Number(v?.bgDimOpacity) || 0;
+    const key = frameBgKey(v || {});
+    const entry = key ? frameBgPixelCache.get(key) : null;
+    let hookSamples;
+    let wmSamples;
+    if (!key) {
+      const a = HT.presetAnalysis(v?.bgPreset, dim);
+      hookSamples = [a];
+      wmSamples = [a];
+    } else if (entry && entry.frames.length) {
+      const zones = HT.computeZones(v);
+      const blur = v.bgMode === 'blur_video';
+      const opt = { dim, mul: blur ? 0.92 : 1, stdMul: blur ? 0.35 : 1 };
+      hookSamples = entry.frames.map(f => HT.measureZone(f.data, f.w, f.h, zones.hook, opt));
+      wmSamples = entry.frames.map(f => HT.measureZone(f.data, f.w, f.h, zones.wm, opt));
+    } else {
+      // Belum selesai dianalisis (atau gagal): anggap latar gelap netral -> teks terang
+      const a = { r: 40, g: 36, b: 34, std: 12 };
+      hookSamples = [a];
+      wmSamples = [a];
     }
     return {
-      isDark: Boolean(presetInfo.isDark),
-      hookColor: presetInfo.hookColor || '#3B2F2F',
-      wmColor: presetInfo.wmColor || '#FFFFFF',
-      hookShadowDark: Boolean(presetInfo.isDark),
-      wmShadowDark: !isDarkHexColor(presetInfo.wmColor || '#FFFFFF'),
+      hook: HT.buildPalette({ samples: hookSamples }),
+      wm: HT.buildPalette({ samples: wmSamples }),
+      analyzing: Boolean(key && !entry),
+    };
+  }
+
+  // Dipertahankan untuk pemanggil lama (sinkronisasi color picker saat ganti background/preset)
+  function resolveAutoFrameColors(v, presetInfo) {
+    const pal = computeFrameAutoPalettes(v || { bgPreset: presetInfo ? undefined : 'satin_blush' });
+    return {
+      isDark: pal.hook.mode === 'dark',
+      hookColor: pal.hook.text,
+      wmColor: pal.wm.text,
+      hookPalette: pal.hook,
+      wmPalette: pal.wm,
     };
   }
 
@@ -10486,6 +10559,15 @@
     });
   }
 
+  function syncFrameWmFontChips(activeFont = '') {
+    const val = HT.getWmFont(activeFont || $('selectFrameWmFont')?.value || 'clean').id;
+    $('frameWmFontGrid')?.querySelectorAll('.frame-wm-font-chip').forEach(btn => {
+      const isAct = btn.dataset.wmfont === val;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+  }
+
   async function loadFrameProjectsList({ preserveActive = false } = {}) {
     try {
       const res = await fetch('/api/frame-projects');
@@ -10525,8 +10607,12 @@
   async function selectFrameProjectById(id) {
     if (!id) return;
     if (frameAutoSaveTimer) {
+      const prevId = state.activeFrameProjectId;
       clearTimeout(frameAutoSaveTimer);
       frameAutoSaveTimer = null;
+      if (prevId && prevId !== id && state.currentFrameProject) {
+        await saveCurrentFrameProjectNow({ silent: true });
+      }
     }
     const banner = $('frameDownloadBanner');
     if (banner) banner.style.display = 'none';
@@ -10541,7 +10627,7 @@
       if (!proj.variants?.v1) proj.variants = { v1: {}, v2: {} };
       if (!proj.variants.v2) proj.variants.v2 = JSON.parse(JSON.stringify(proj.variants.v1));
 
-      // Muat daftar video khusus milik proyek bingkai ini saja
+      // Muat daftar video & foto background proyek ini, lalu isi <select> sebelum mengisi form
       await loadFrameAssets(proj.id);
 
       // Bersihkan referensi video lama dari Mode 1 (products/...) bila sempat tersimpan sebelumnya
@@ -10553,6 +10639,8 @@
           proj.variants[vk].videoSrc = '';
         }
       });
+
+      populateFrameAssetSelectors();
 
       const sel = $('selectFrameProject');
       if (sel && hasSelectOption(sel, proj.id)) {
@@ -10593,9 +10681,9 @@
   const FRAME_DEFAULT_STYLE_KEY = 'studio.frameDefaultStyleV1';
   const FRAME_DEFAULT_STYLE_FIELDS = [
     'bgMode', 'bgPreset', 'bgCustomSrc', 'bgDimOpacity',
-    'hookFont', 'hookColor', 'hookSize', 'hookAnimation',
+    'hookFont', 'hookColor', 'hookAccentColor', 'hookSize', 'hookAnimation',
     'frameWidthPct', 'frameAspect', 'frameRadius', 'frameBorder', 'frameShadow', 'frameOffsetY',
-    'bottomWatermark', 'bottomWatermarkSize', 'bottomWatermarkColor', 'centerWatermark', 'centerWatermarkOpacity',
+    'bottomWatermark', 'bottomWatermarkFont', 'bottomWatermarkSize', 'bottomWatermarkColor', 'centerWatermark', 'centerWatermarkOpacity',
     'audioMode', 'videoVolume', 'bgmTrack',
   ];
 
@@ -10620,11 +10708,14 @@
         targetVariant[key] = saved.style[key];
       }
     });
+    const availableBgs = [
+      ...(state.frameAssets?.images || []),
+      ...(state.frameAssets?.videos || []),
+    ];
     if (
       (targetVariant.bgMode === 'custom_image' || targetVariant.bgMode === 'custom_video') &&
-      Array.isArray(state.frameAssets?.bgs) &&
-      state.frameAssets.bgs.length > 0 &&
-      !state.frameAssets.bgs.some(b => b.name === targetVariant.bgCustomSrc)
+      availableBgs.length > 0 &&
+      !availableBgs.some(b => b.name === targetVariant.bgCustomSrc)
     ) {
       targetVariant.bgMode = 'preset';
       targetVariant.bgCustomSrc = '';
@@ -10660,6 +10751,36 @@
     const wmLabel = s.bottomWatermark ? ` · ${s.bottomWatermark}` : '';
     if (metaEl) metaEl.textContent = `Tersimpan: ${bgLabel}${wmLabel}`;
     if (applyBtn) applyBtn.style.display = 'inline-flex';
+  }
+
+  function setFrameProduct2Open(open) {
+    const p2Wrap = $('frameProduct2Fields');
+    const addBtn = $('btnAddFrameProduct2');
+    if (p2Wrap) p2Wrap.style.display = open ? '' : 'none';
+    if (addBtn) addBtn.style.display = open ? 'none' : '';
+  }
+
+  function syncFrameProductImage2Preview(rawUrl) {
+    const wrap = $('frameProductImage2Preview');
+    const img = $('frameProductImage2PreviewImg');
+    if (!wrap || !img) return;
+    const clean = String(rawUrl || '').trim();
+    if (!clean) {
+      wrap.style.display = 'none';
+      img.removeAttribute('src');
+      return;
+    }
+    const gdMatch =
+      clean.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/) ||
+      clean.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+    const src = gdMatch ? `https://lh3.googleusercontent.com/d/${gdMatch[1]}=w400` : clean;
+    img.onerror = () => {
+      wrap.style.display = 'none';
+    };
+    img.onload = () => {
+      wrap.style.display = '';
+    };
+    img.src = src;
   }
 
   function syncFramePublishDot() {
@@ -10703,27 +10824,55 @@
     setFrameVideoInputVisible(false);
   }
 
-  function syncFrameHookColorButtons() {
-    const curVal = ($('inputFrameHookColor')?.value || '').toUpperCase();
-    document.querySelectorAll('.frame-color-quick:not(.frame-wm-color-quick) [data-hcolor]').forEach(btn => {
-      const target = (btn.dataset.hcolor || '').toUpperCase();
+  function syncFrameColorGroupButtons({ groupSelector, attrName, inputId, isCustomActive, customWrapId, customDotId }) {
+    const curVal = ($(inputId)?.value || '').toUpperCase();
+    let matchedSwatch = false;
+    document.querySelectorAll(`${groupSelector} [data-${attrName}]`).forEach(btn => {
+      const target = (btn.dataset[attrName] || '').toUpperCase();
       if (target === 'AUTO') {
-        btn.classList.toggle('active', !frameCustomHookColorActive);
+        btn.classList.toggle('active', !isCustomActive);
       } else {
-        btn.classList.toggle('active', frameCustomHookColorActive && curVal === target);
+        const isMatch = Boolean(isCustomActive && curVal && curVal === target);
+        if (isMatch) matchedSwatch = true;
+        btn.classList.toggle('active', isMatch);
       }
+    });
+    const wrap = $(customWrapId);
+    const dot = $(customDotId);
+    if (wrap) wrap.classList.toggle('active', Boolean(isCustomActive && !matchedSwatch));
+    if (dot) dot.style.background = isCustomActive && curVal ? curVal : '';
+  }
+
+  function syncFrameHookColorButtons() {
+    syncFrameColorGroupButtons({
+      groupSelector: '.frame-hook-color-quick',
+      attrName: 'hcolor',
+      inputId: 'inputFrameHookColor',
+      isCustomActive: frameCustomHookColorActive,
+      customWrapId: 'wrapFrameHookCustomColor',
+      customDotId: 'dotFrameHookCustomColor',
+    });
+  }
+
+  function syncFrameHookAccentButtons() {
+    syncFrameColorGroupButtons({
+      groupSelector: '.frame-hook-accent-quick',
+      attrName: 'acolor',
+      inputId: 'inputFrameHookAccentColor',
+      isCustomActive: frameCustomHookAccentActive,
+      customWrapId: 'wrapFrameHookAccentCustomColor',
+      customDotId: 'dotFrameHookAccentCustomColor',
     });
   }
 
   function syncFrameWmColorButtons() {
-    const curVal = ($('inputFrameBottomWmColor')?.value || '').toUpperCase();
-    document.querySelectorAll('.frame-wm-color-quick [data-wcolor]').forEach(btn => {
-      const target = (btn.dataset.wcolor || '').toUpperCase();
-      if (target === 'AUTO') {
-        btn.classList.toggle('active', !frameCustomBottomWmColorActive);
-      } else {
-        btn.classList.toggle('active', frameCustomBottomWmColorActive && curVal === target);
-      }
+    syncFrameColorGroupButtons({
+      groupSelector: '.frame-wm-color-quick',
+      attrName: 'wcolor',
+      inputId: 'inputFrameBottomWmColor',
+      isCustomActive: frameCustomBottomWmColorActive,
+      customWrapId: 'wrapFrameWmCustomColor',
+      customDotId: 'dotFrameWmCustomColor',
     });
   }
 
@@ -10763,6 +10912,12 @@
       if ($('inputFrameCategory')) $('inputFrameCategory').value = proj.productCategory || '';
       if ($('inputFramePrice')) $('inputFramePrice').value = proj.productPrice || '';
       if ($('inputFrameImageUrl')) $('inputFrameImageUrl').value = proj.productImageUrl || '';
+      if ($('inputFrameProductName2')) $('inputFrameProductName2').value = proj.productName2 || '';
+      if ($('inputFrameCategory2')) $('inputFrameCategory2').value = proj.productCategory2 || '';
+      if ($('inputFrameImageUrl2')) $('inputFrameImageUrl2').value = proj.productImageUrl2 || '';
+      const hasP2 = Boolean(sp2 || tp2 || proj.productName2 || proj.productCategory2 || proj.productImageUrl2);
+      setFrameProduct2Open(hasP2);
+      syncFrameProductImage2Preview(proj.productImageUrl2 || '');
       syncFrameProductImagePreview(proj.productImageUrl || '');
 
       populateFrameAssetSelectors();
@@ -10795,9 +10950,12 @@
       // Hook
       if ($('inputFrameHookText')) $('inputFrameHookText').value = v.hookText ?? '';
       if ($('selectFrameHookFont')) {
-        $('selectFrameHookFont').value = v.hookFont || 'serif_editorial';
+        v.hookFont = HT.resolveId(v.hookFont || 'serif_editorial');
+        $('selectFrameHookFont').value = v.hookFont;
         syncSelectUi($('selectFrameHookFont'));
-        syncFrameHookStyleChips(v.hookFont || 'serif_editorial');
+        syncFrameHookStyleChips(v.hookFont);
+        frameHookCat = HT.getTemplate(v.hookFont).cat;
+        frameHookGallerySig = '';
       }
       if ($('selectFrameHookAnim')) {
         $('selectFrameHookAnim').value = v.hookAnimation || 'soft_float';
@@ -10812,6 +10970,12 @@
         $('inputFrameHookColor').value = frameCustomHookColorActive ? v.hookColor : presetInfo.hookColor;
       }
       syncFrameHookColorButtons();
+
+      frameCustomHookAccentActive = Boolean(v.hookAccentColor && v.hookAccentColor.trim());
+      if ($('inputFrameHookAccentColor')) {
+        $('inputFrameHookAccentColor').value = frameCustomHookAccentActive ? v.hookAccentColor : '#8B3A50';
+      }
+      syncFrameHookAccentButtons();
 
       // Background
       const uiBgMode = (v.bgMode === 'custom_image' || v.bgMode === 'custom_video') ? 'custom' : (v.bgMode || 'preset');
@@ -10863,6 +11027,9 @@
 
       // Watermark
       if ($('inputFrameBottomWm')) $('inputFrameBottomWm').value = v.bottomWatermark ?? '';
+      const wmFontId = HT.getWmFont(v.bottomWatermarkFont || 'clean').id;
+      if ($('selectFrameWmFont')) $('selectFrameWmFont').value = wmFontId;
+      syncFrameWmFontChips(wmFontId);
       const wmSize = Number(v.bottomWatermarkSize) || 29;
       if ($('inputFrameWmSize')) $('inputFrameWmSize').value = String(wmSize);
       if ($('lblFrameWmSize')) $('lblFrameWmSize').textContent = `${wmSize}px`;
@@ -10920,6 +11087,10 @@
     proj.productCategory = $('inputFrameCategory')?.value.trim() || '';
     proj.productPrice = $('inputFramePrice')?.value.trim() || '';
     proj.productImageUrl = $('inputFrameImageUrl')?.value.trim() || '';
+    proj.productName2 = $('inputFrameProductName2')?.value.trim() || '';
+    proj.productCategory2 = $('inputFrameCategory2')?.value.trim() || '';
+    proj.productImageUrl2 = $('inputFrameImageUrl2')?.value.trim() || '';
+    syncFrameProductImage2Preview(proj.productImageUrl2);
     syncFrameProductImagePreview(proj.productImageUrl);
     syncFramePublishDot();
 
@@ -10941,6 +11112,7 @@
     v.hookAnimation = $('selectFrameHookAnim')?.value || v.hookAnimation || 'soft_float';
     v.hookSize = parseInt($('inputFrameHookSize')?.value || String(v.hookSize || 58), 10);
     v.hookColor = frameCustomHookColorActive ? ($('inputFrameHookColor')?.value || '') : '';
+    v.hookAccentColor = frameCustomHookAccentActive ? ($('inputFrameHookAccentColor')?.value || '') : '';
 
     const activeBgBtn = $('frameBgModeSeg')?.querySelector('button.active');
     const uiBgMode = activeBgBtn?.dataset.bgmode || 'preset';
@@ -10948,7 +11120,10 @@
     v.bgPreset = activePresetCard?.dataset.preset || v.bgPreset || 'satin_blush';
 
     if (uiBgMode === 'custom') {
-      const customSrc = $('selectFrameCustomBg')?.value || '';
+      const selBg = $('selectFrameCustomBg');
+      const selectedVal = selBg?.value || '';
+      const canTrustEmpty = !selBg || selBg.options.length > 1 || !v.bgCustomSrc;
+      const customSrc = selectedVal || (canTrustEmpty ? '' : (v.bgCustomSrc || ''));
       v.bgCustomSrc = customSrc;
       v.bgMode = /\.(mp4|mov|webm)$/i.test(customSrc) ? 'custom_video' : 'custom_image';
     } else if (uiBgMode === 'blur_video') {
@@ -10968,6 +11143,7 @@
     v.frameOffsetY = $('inputFrameOffsetY') ? parseInt($('inputFrameOffsetY').value || '24', 10) : (v.frameOffsetY ?? 24);
 
     v.bottomWatermark = $('inputFrameBottomWm')?.value ?? '';
+    v.bottomWatermarkFont = HT.getWmFont($('selectFrameWmFont')?.value || v.bottomWatermarkFont || 'clean').id;
     v.bottomWatermarkSize = parseInt($('inputFrameWmSize')?.value || String(v.bottomWatermarkSize || 29), 10);
     v.bottomWatermarkColor = frameCustomBottomWmColorActive ? ($('inputFrameBottomWmColor')?.value || '') : '';
     const antiRepostOn = $('chkFrameAntiRepost') ? $('chkFrameAntiRepost').checked : true;
@@ -11017,14 +11193,208 @@
     }
   }
 
-  function triggerFrameAutoSave() {
+  function flushPendingFrameSaveKeepalive() {
+    if (!frameAutoSaveTimer || isLoadingFrameForm || !state.currentFrameProject || !state.activeFrameProjectId) return;
+    clearTimeout(frameAutoSaveTimer);
+    frameAutoSaveTimer = null;
+    syncFormToFrameVariant();
+    try {
+      fetch(`/api/frame-projects/${encodeURIComponent(state.activeFrameProjectId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state.currentFrameProject),
+        keepalive: true,
+      }).catch(() => { });
+    } catch (_) { }
+  }
+
+  function triggerFrameAutoSave({ immediate = false } = {}) {
     if (isLoadingFrameForm || !state.currentFrameProject) return;
     setFrameSaveStatus('saving', 'Menyimpan...');
     if (frameAutoSaveTimer) clearTimeout(frameAutoSaveTimer);
+    if (immediate) {
+      frameAutoSaveTimer = null;
+      saveCurrentFrameProjectNow({ silent: true });
+      return;
+    }
     frameAutoSaveTimer = setTimeout(() => {
       frameAutoSaveTimer = null;
       saveCurrentFrameProjectNow({ silent: true });
     }, 650);
+  }
+
+  window.addEventListener('pagehide', flushPendingFrameSaveKeepalive);
+  window.addEventListener('beforeunload', flushPendingFrameSaveKeepalive);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPendingFrameSaveKeepalive();
+  });
+
+  // -------------------------------------------------------------------------
+  // GALERI TEMPLATE HOOK (24 gaya) + INFO WARNA AUTO
+  // -------------------------------------------------------------------------
+  function initFrameHookTemplates() {
+    const sel = $('selectFrameHookFont');
+    if (sel && !sel.options.length) {
+      HT.templates.forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t.id;
+        opt.textContent = t.name;
+        sel.appendChild(opt);
+      });
+    }
+    $('frameHookCatTabs')?.addEventListener('click', e => {
+      const tab = e.target.closest('button[data-cat]');
+      if (!tab) return;
+      frameHookCat = tab.dataset.cat;
+      frameHookGallerySig = '';
+      renderFrameLiveStage();
+    });
+
+    const wmFontGrid = $('frameWmFontGrid');
+    if (wmFontGrid && !wmFontGrid.children.length && Array.isArray(HT.wmFonts)) {
+      HT.wmFonts.forEach(wf => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'frame-wm-font-chip';
+        chip.dataset.wmfont = wf.id;
+        chip.title = wf.desc;
+        chip.setAttribute('role', 'option');
+        chip.textContent = wf.name;
+        chip.style.fontFamily = wf.fontFamily;
+        chip.style.fontWeight = wf.fontWeight;
+        chip.style.fontStyle = wf.fontStyle;
+        chip.style.letterSpacing = wf.letterSpacing;
+        if (wf.textTransform === 'uppercase') chip.style.fontSize = '10.5px';
+        wmFontGrid.appendChild(chip);
+      });
+      syncFrameWmFontChips($('selectFrameWmFont')?.value || 'clean');
+      wmFontGrid.addEventListener('click', e => {
+        const chip = e.target.closest('.frame-wm-font-chip[data-wmfont]');
+        if (!chip) return;
+        const nextFont = chip.dataset.wmfont || 'clean';
+        if ($('selectFrameWmFont')) $('selectFrameWmFont').value = nextFont;
+        syncFrameWmFontChips(nextFont);
+        syncFormToFrameVariant();
+        renderFrameLiveStage();
+        triggerFrameAutoSave();
+      });
+    }
+  }
+
+  function renderFrameHookAutoInfo(pal) {
+    const box = $('frameHookAutoInfo');
+    if (!box) return;
+    box.style.display = 'flex';
+    box.replaceChildren();
+    if (frameCustomHookColorActive || frameCustomHookAccentActive) {
+      const hexMain = frameCustomHookColorActive ? ($('inputFrameHookColor')?.value || '').toUpperCase() : '';
+      const hexAcc = frameCustomHookAccentActive ? ($('inputFrameHookAccentColor')?.value || '').toUpperCase() : '';
+      if (hexMain) {
+        const dot = document.createElement('span');
+        dot.className = 'fai-dot';
+        dot.style.background = hexMain;
+        dot.title = `Warna utama ${hexMain}`;
+        box.appendChild(dot);
+      }
+      if (hexAcc) {
+        const dot2 = document.createElement('span');
+        dot2.className = 'fai-dot';
+        dot2.style.background = hexAcc;
+        dot2.title = `Warna aksen ${hexAcc}`;
+        box.appendChild(dot2);
+      }
+      const parts = [];
+      if (hexMain) parts.push(`Utama ${hexMain}`);
+      if (hexAcc) parts.push(`Aksen ${hexAcc}`);
+      const t = document.createElement('span');
+      t.className = 'fai-text';
+      t.textContent = `Manual (${parts.join(' · ')}). Klik “Auto” untuk mengikuti background.`;
+      box.appendChild(t);
+      return;
+    }
+    [['Teks', pal.hook.text], ['Aksen', pal.hook.ink], ['Isian', pal.hook.fillLight]].forEach(([label, color]) => {
+      const dot = document.createElement('span');
+      dot.className = 'fai-dot';
+      dot.style.background = color;
+      dot.title = `${label} otomatis ${color}`;
+      box.appendChild(dot);
+    });
+    const text = document.createElement('span');
+    text.className = 'fai-text';
+    text.textContent = pal.analyzing ? 'Menganalisis background…' : HT.describePalette(pal.hook);
+    box.appendChild(text);
+  }
+
+  function renderFrameHookGallery(v, pal, presetInfo) {
+    const grid = $('frameHookStyleGrid');
+    const tabs = $('frameHookCatTabs');
+    if (!grid || !tabs) return;
+    const activeId = HT.resolveId(v.hookFont || $('selectFrameHookFont')?.value);
+    const activeCat = HT.getTemplate(activeId).cat;
+    if (!frameHookCat) frameHookCat = activeCat;
+
+    const isPresetBg = !frameBgKey(v);
+    const stageBg = isPresetBg ? presetInfo.cls : '';
+    const userHookColor = frameCustomHookColorActive ? (v.hookColor || $('inputFrameHookColor')?.value || '') : '';
+    const userAccentColor = frameCustomHookAccentActive ? (v.hookAccentColor || $('inputFrameHookAccentColor')?.value || '') : '';
+    const sig = [frameHookCat, activeId, pal.hook.text, pal.hook.ink, pal.hook.fillLight, pal.hook.bg, pal.hook.boost, stageBg, userHookColor, userAccentColor].join('|');
+    if (sig === frameHookGallerySig) return;
+    frameHookGallerySig = sig;
+
+    tabs.replaceChildren();
+    HT.categories.forEach(cat => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'frame-hook-cat-tab' + (cat.id === frameHookCat ? ' active' : '');
+      b.dataset.cat = cat.id;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', cat.id === frameHookCat ? 'true' : 'false');
+      const count = HT.templates.filter(t => t.cat === cat.id).length;
+      b.textContent = `${cat.name} (${count})`;
+      tabs.appendChild(b);
+    });
+
+    grid.replaceChildren();
+    const sample = ['Spill outfit', 'hari ini'];
+    HT.templates.filter(t => t.cat === frameHookCat).forEach(t => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'frame-hook-style-chip' + (t.id === activeId ? ' active' : '');
+      chip.dataset.hstyle = t.id;
+      chip.title = t.desc;
+      chip.setAttribute('role', 'option');
+      chip.setAttribute('aria-selected', t.id === activeId ? 'true' : 'false');
+
+      const stage = document.createElement('span');
+      stage.className = 'fhs-stage' + (stageBg ? ` ${stageBg}` : '');
+      if (!stageBg) stage.style.background = pal.hook.bg;
+
+      const spec = HT.render(t.id, { lines: sample, size: 58, scale: 0.21, palette: pal.hook, userColor: userHookColor, accentColor: userAccentColor });
+      const hook = document.createElement('span');
+      hook.className = 'fhs-hook';
+      Object.assign(hook.style, spec.box);
+      spec.lines.forEach(line => {
+        const row = document.createElement('span');
+        row.style.display = 'block';
+        const inner = document.createElement('span');
+        Object.assign(inner.style, line.style);
+        line.parts.forEach(part => {
+          const piece = document.createElement('span');
+          piece.textContent = part.text;
+          if (part.style) Object.assign(piece.style, part.style);
+          inner.appendChild(piece);
+        });
+        row.appendChild(inner);
+        hook.appendChild(row);
+      });
+      stage.appendChild(hook);
+
+      const name = document.createElement('span');
+      name.className = 'fhs-name';
+      name.textContent = t.name;
+      chip.append(stage, name);
+      grid.appendChild(chip);
+    });
   }
 
   function renderFrameLiveStage() {
@@ -11059,25 +11429,8 @@
 
     if (v.bgMode === 'custom_image' && v.bgCustomSrc && bgImg) {
       const targetUrl = `/public/${encodePublicPath(v.bgCustomSrc)}`;
-      bgImg.onload = () => {
-        const sampled = sampleCustomBgZones(bgImg, targetUrl);
-        if (sampled) {
-          const nextAuto = resolveAutoFrameColors(v, presetInfo);
-          v.autoHookColor = nextAuto.hookColor;
-          v.autoWatermarkColor = nextAuto.wmColor;
-          if (!frameCustomHookColorActive && $('inputFrameHookColor')) {
-            $('inputFrameHookColor').value = nextAuto.hookColor;
-          }
-          if (!frameCustomBottomWmColorActive && $('inputFrameBottomWmColor')) {
-            $('inputFrameBottomWmColor').value = nextAuto.wmColor;
-          }
-          renderFrameLiveStage();
-        }
-      };
       if (bgImg.getAttribute('src') !== targetUrl) {
         bgImg.src = targetUrl;
-      } else if (bgImg.complete && bgImg.naturalWidth > 0 && !frameBgLumaCache.has(targetUrl)) {
-        sampleCustomBgZones(bgImg, targetUrl);
       }
       bgImg.style.display = 'block';
     } else if (v.bgMode === 'custom_video' && v.bgCustomSrc && bgVid) {
@@ -11096,6 +11449,9 @@
       bgVid.style.display = 'block';
     }
 
+    // Analisis piksel background (foto / video / blur) untuk warna Auto; hasilnya di-cache
+    if (frameBgKey(v)) ensureFrameBgPixels(v);
+
     const dimEl = $('frameLiveDim');
     if (dimEl) {
       dimEl.style.background = `rgba(18, 15, 14, ${Number(v.bgDimOpacity) || 0})`;
@@ -11107,115 +11463,64 @@
       contentEl.style.transform = `translateY(${offY}px)`;
     }
 
-    const autoColors = resolveAutoFrameColors(v, presetInfo);
-    v.autoHookColor = autoColors.hookColor;
-    v.autoWatermarkColor = autoColors.wmColor;
+    // Palet Auto dari background aktif; disimpan di variant supaya ikut tersimpan & dipakai render MP4
+    const pal = computeFrameAutoPalettes(v);
+    const palChanged =
+      JSON.stringify(v.autoHookPalette || null) !== JSON.stringify(pal.hook) ||
+      JSON.stringify(v.autoWmPalette || null) !== JSON.stringify(pal.wm);
+    v.autoHookPalette = pal.hook;
+    v.autoWmPalette = pal.wm;
+    v.autoHookColor = pal.hook.text;
+    v.autoWatermarkColor = pal.wm.text;
+    if (palChanged && !pal.analyzing) triggerFrameAutoSave();
+    if (!frameCustomHookColorActive && $('inputFrameHookColor')) $('inputFrameHookColor').value = pal.hook.text;
+    if (!frameCustomHookAccentActive && $('inputFrameHookAccentColor')) $('inputFrameHookAccentColor').value = pal.hook.ink;
+    if (!frameCustomBottomWmColorActive && $('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = pal.wm.text;
+    syncFrameHookColorButtons();
+    syncFrameHookAccentButtons();
+    syncFrameWmColorButtons();
+    const activeTpl = HT.getTemplate(v.hookFont);
+    if ($('frameHookAccentRow')) $('frameHookAccentRow').style.display = activeTpl.hasAccent ? 'flex' : 'none';
 
-    // Hook typography
+    // Template hook (24 gaya) dirender dari modul bersama yang sama dengan Remotion
     const hookEl = $('frameLiveHook');
     if (hookEl) {
       const rawHook = String(v.hookText ?? '').trim();
+      hookEl.style.cssText = '';
+      hookEl.replaceChildren();
       hookEl.style.display = rawHook ? 'block' : 'none';
-      hookEl.textContent = rawHook;
-      const basePx = (Number(v.hookSize) || 58) * scale;
-      const explicitHookColor = (v.hookColor && v.hookColor.trim()) || '';
-      const resolvedColor = explicitHookColor || autoColors.hookColor;
-      const hookTextIsDark = isDarkHexColor(resolvedColor);
-
-      hookEl.style.background = 'transparent';
-      hookEl.style.padding = '0';
-      hookEl.style.borderRadius = '0';
-      hookEl.style.border = 'none';
-      hookEl.style.backdropFilter = 'none';
-      hookEl.style.webkitBackdropFilter = 'none';
-      hookEl.style.webkitTextStroke = '0';
-      hookEl.style.boxShadow = 'none';
-      hookEl.style.fontStyle = 'normal';
-      hookEl.style.marginBottom = `${Math.max(6, Math.round(34 * scale))}px`;
-      hookEl.style.textShadow = hookTextIsDark
-        ? '0 1px 8px rgba(255,255,255,0.65)'
-        : '0 1px 6px rgba(0,0,0,0.48)';
-
-      switch (v.hookFont) {
-        case 'italic_grace':
-          hookEl.style.fontFamily = '"Instrument Serif", Georgia, serif';
-          hookEl.style.fontWeight = '400';
-          hookEl.style.fontStyle = 'italic';
-          hookEl.style.fontSize = `${(basePx * 1.12).toFixed(1)}px`;
-          hookEl.style.color = resolvedColor;
-          break;
-        case 'bodoni_vogue':
-          hookEl.style.fontFamily = '"Bodoni Moda", Georgia, serif';
-          hookEl.style.fontWeight = '600';
-          hookEl.style.fontSize = `${(basePx * 0.96).toFixed(1)}px`;
-          hookEl.style.color = resolvedColor;
-          break;
-        case 'dm_serif':
-        case 'playfair_luxe':
-          hookEl.style.fontFamily = '"DM Serif Display", Georgia, serif';
-          hookEl.style.fontWeight = '400';
-          hookEl.style.fontSize = `${(basePx * 0.98).toFixed(1)}px`;
-          hookEl.style.color = resolvedColor;
-          break;
-        case 'fraunces_soft':
-        case 'cream_tag':
-          hookEl.style.fontFamily = '"Fraunces", Georgia, serif';
-          hookEl.style.fontWeight = '600';
-          hookEl.style.fontSize = `${(basePx * 0.92).toFixed(1)}px`;
-          hookEl.style.color = resolvedColor;
-          break;
-        case 'handwritten_note':
-          hookEl.style.fontFamily = '"Caveat", cursive';
-          hookEl.style.fontWeight = '700';
-          hookEl.style.fontSize = `${(basePx * 1.22).toFixed(1)}px`;
-          hookEl.style.color = resolvedColor;
-          break;
-        case 'coquette_script':
-          hookEl.style.fontFamily = '"Dancing Script", cursive';
-          hookEl.style.fontWeight = '700';
-          hookEl.style.fontSize = `${(basePx * 1.16).toFixed(1)}px`;
-          hookEl.style.color = resolvedColor;
-          break;
-        case 'clean_sans':
-        case 'outline_bold':
-        case 'highlight_marker':
-          hookEl.style.fontFamily = '"Plus Jakarta Sans", Inter, sans-serif';
-          hookEl.style.fontWeight = '700';
-          hookEl.style.fontSize = `${(basePx * 0.86).toFixed(1)}px`;
-          hookEl.style.color = resolvedColor;
-          break;
-        case 'soft_pill':
-          hookEl.style.fontFamily = '"Plus Jakarta Sans", Inter, sans-serif';
-          hookEl.style.fontWeight = '700';
-          hookEl.style.fontSize = `${(basePx * 0.78).toFixed(1)}px`;
-          hookEl.style.color = explicitHookColor || '#292220';
-          hookEl.style.background = 'rgba(255, 255, 255, 0.92)';
-          hookEl.style.padding = `${Math.max(3, Math.round(14 * scale))}px ${Math.max(8, Math.round(30 * scale))}px`;
-          hookEl.style.borderRadius = `${Math.max(6, Math.round(26 * scale))}px`;
-          hookEl.style.boxShadow = '0 4px 12px rgba(36, 24, 22, 0.12)';
-          hookEl.style.textShadow = 'none';
-          break;
-        case 'dark_pill':
-          hookEl.style.fontFamily = '"Plus Jakarta Sans", Inter, sans-serif';
-          hookEl.style.fontWeight = '700';
-          hookEl.style.fontSize = `${(basePx * 0.78).toFixed(1)}px`;
-          hookEl.style.color = explicitHookColor || '#FAF7F2';
-          hookEl.style.background = 'rgba(20, 18, 18, 0.86)';
-          hookEl.style.padding = `${Math.max(3, Math.round(14 * scale))}px ${Math.max(8, Math.round(30 * scale))}px`;
-          hookEl.style.borderRadius = `${Math.max(6, Math.round(26 * scale))}px`;
-          hookEl.style.boxShadow = '0 5px 14px rgba(0, 0, 0, 0.28)';
-          hookEl.style.textShadow = 'none';
-          break;
-        case 'serif_editorial':
-        case 'glass_frosted':
-        default:
-          hookEl.style.fontFamily = '"Cormorant Garamond", Georgia, serif';
-          hookEl.style.fontWeight = '600';
-          hookEl.style.fontSize = `${(basePx * 1.06).toFixed(1)}px`;
-          hookEl.style.color = resolvedColor;
-          break;
+      if (rawHook) {
+        const hookLines = String(v.hookText ?? '')
+          .split(/\r?\n/)
+          .map(l => l.trim())
+          .filter((l, i, arr) => l.length > 0 || arr.length === 1);
+        const spec = HT.render(v.hookFont, {
+          lines: hookLines,
+          size: Number(v.hookSize) || 58,
+          scale,
+          palette: pal.hook,
+          userColor: frameCustomHookColorActive ? (v.hookColor || '') : '',
+          accentColor: frameCustomHookAccentActive ? (v.hookAccentColor || '') : '',
+        });
+        hookEl.style.marginBottom = `${Math.max(6, Math.round(34 * scale))}px`;
+        Object.assign(hookEl.style, spec.box);
+        spec.lines.forEach(line => {
+          const row = document.createElement('div');
+          const span = document.createElement('span');
+          Object.assign(span.style, line.style);
+          line.parts.forEach(part => {
+            const piece = document.createElement('span');
+            piece.textContent = part.text;
+            if (part.style) Object.assign(piece.style, part.style);
+            span.appendChild(piece);
+          });
+          row.appendChild(span);
+          hookEl.appendChild(row);
+        });
       }
     }
+    renderFrameHookAutoInfo(pal);
+    renderFrameHookGallery(v, pal, presetInfo);
 
     // Center video box (rumus dimensi identik 1:1 dengan FrameAffiliateVideo.tsx)
     const boxEl = $('frameLiveBox');
@@ -11274,28 +11579,41 @@
     // Watermarks
     const cwmEl = $('frameLiveCenterWm');
     const wmPx = Number(v.bottomWatermarkSize) || 29;
+    const wmStyle = HT.watermarkStyle(
+      pal.wm,
+      frameCustomBottomWmColorActive ? (v.bottomWatermarkColor || '') : '',
+      scale,
+      v.bottomWatermarkFont || 'clean',
+    );
+    const wmScaledPx = wmPx * (wmStyle.fontScale || 1);
     if (cwmEl) {
       const cwmTxt = String(v.centerWatermark ?? '').trim();
       const op = Number(v.centerWatermarkOpacity ?? 0.22);
       cwmEl.style.display = (cwmTxt && op > 0) ? 'flex' : 'none';
       cwmEl.textContent = cwmTxt;
-      cwmEl.style.fontSize = `${Math.max(6, (wmPx * 1.04) * scale).toFixed(1)}px`;
+      cwmEl.style.fontFamily = wmStyle.fontFamily;
+      cwmEl.style.fontWeight = wmStyle.fontWeight;
+      cwmEl.style.fontStyle = wmStyle.fontStyle;
+      cwmEl.style.letterSpacing = wmStyle.letterSpacing;
+      cwmEl.style.textTransform = wmStyle.textTransform;
+      cwmEl.style.fontSize = `${Math.max(6, (wmScaledPx * 1.04) * scale).toFixed(1)}px`;
       cwmEl.style.color = `rgba(255, 255, 255, ${op})`;
     }
 
     const bwmEl = $('frameLiveBottomWm');
     if (bwmEl) {
       const bwmTxt = String(v.bottomWatermark ?? '').trim();
-      const resolvedWmColor = (v.bottomWatermarkColor && v.bottomWatermarkColor.trim()) || autoColors.wmColor;
-      const wmTextIsDark = isDarkHexColor(resolvedWmColor);
       bwmEl.style.display = bwmTxt ? 'block' : 'none';
       bwmEl.textContent = bwmTxt;
-      bwmEl.style.fontSize = `${Math.max(6, wmPx * scale).toFixed(1)}px`;
+      bwmEl.style.fontFamily = wmStyle.fontFamily;
+      bwmEl.style.fontWeight = wmStyle.fontWeight;
+      bwmEl.style.fontStyle = wmStyle.fontStyle;
+      bwmEl.style.letterSpacing = wmStyle.letterSpacing;
+      bwmEl.style.textTransform = wmStyle.textTransform;
+      bwmEl.style.fontSize = `${Math.max(6, wmScaledPx * scale).toFixed(1)}px`;
       bwmEl.style.marginTop = `${Math.max(4, Math.round(26 * scale))}px`;
-      bwmEl.style.color = resolvedWmColor;
-      bwmEl.style.textShadow = wmTextIsDark
-        ? '0 1px 6px rgba(255,255,255,0.65)'
-        : '0 1px 5px rgba(0,0,0,0.5)';
+      bwmEl.style.color = wmStyle.color;
+      bwmEl.style.textShadow = wmStyle.textShadow;
     }
   }
 
@@ -11359,6 +11677,7 @@
   }
 
   function initFrameStudio() {
+    initFrameHookTemplates();
     // Restore workflow automation toggles & default signature preset UI
     try {
       const autoAiChk = $('chkFrameAutoAiEnhance');
@@ -12021,68 +12340,65 @@
     $('btnFrameHookSizeDec')?.addEventListener('click', () => adjustFrameHookSize(-2));
     $('btnFrameHookSizeInc')?.addEventListener('click', () => adjustFrameHookSize(2));
 
-    const onHookColorPickerChange = () => {
-      frameCustomHookColorActive = true;
-      syncFrameHookColorButtons();
-      syncFormToFrameVariant();
-      renderFrameLiveStage();
-      triggerFrameAutoSave();
-    };
-    $('inputFrameHookColor')?.addEventListener('input', onHookColorPickerChange);
-    $('inputFrameHookColor')?.addEventListener('change', onHookColorPickerChange);
-
-    document.querySelector('.frame-color-quick:not(.frame-wm-color-quick)')?.addEventListener('click', e => {
-      const btn = e.target.closest('button[data-hcolor]');
-      if (!btn) return;
-      const val = btn.dataset.hcolor;
-      if (val === 'auto') {
-        frameCustomHookColorActive = false;
+    function bindFrameColorQuick({ groupSelector, attrName, inputId, setActive, resolveAutoHex, syncButtons }) {
+      const onPickerChange = () => {
+        setActive(true);
+        syncButtons();
         syncFormToFrameVariant();
-        const curV = state.currentFrameProject?.variants?.v1 || {};
-        const presetKey = $('frameBgPresetGrid')?.querySelector('.frame-bg-card.active')?.dataset.preset || curV.bgPreset || 'satin_blush';
-        const info = FRAME_PRESET_META[presetKey] || FRAME_PRESET_META.satin_blush;
-        const autoC = resolveAutoFrameColors(curV, info);
-        if ($('inputFrameHookColor')) $('inputFrameHookColor').value = autoC.hookColor;
-      } else {
-        frameCustomHookColorActive = true;
-        if ($('inputFrameHookColor')) $('inputFrameHookColor').value = val;
-      }
-      syncFrameHookColorButtons();
-      syncFormToFrameVariant();
-      renderFrameLiveStage();
-      triggerFrameAutoSave();
+        renderFrameLiveStage();
+        triggerFrameAutoSave();
+      };
+      $(inputId)?.addEventListener('input', onPickerChange);
+      $(inputId)?.addEventListener('change', onPickerChange);
+
+      document.querySelector(groupSelector)?.addEventListener('click', e => {
+        const btn = e.target.closest(`button[data-${attrName}]`);
+        if (!btn) return;
+        const val = btn.dataset[attrName];
+        if (val === 'auto') {
+          setActive(false);
+          syncFormToFrameVariant();
+          const curV = state.currentFrameProject?.variants?.v1 || {};
+          const presetKey = $('frameBgPresetGrid')?.querySelector('.frame-bg-card.active')?.dataset.preset || curV.bgPreset || 'satin_blush';
+          const info = FRAME_PRESET_META[presetKey] || FRAME_PRESET_META.satin_blush;
+          const autoC = resolveAutoFrameColors(curV, info);
+          if ($(inputId)) $(inputId).value = resolveAutoHex(curV, autoC);
+        } else {
+          setActive(true);
+          if ($(inputId)) $(inputId).value = val;
+        }
+        syncButtons();
+        syncFormToFrameVariant();
+        renderFrameLiveStage();
+        triggerFrameAutoSave();
+      });
+    }
+
+    bindFrameColorQuick({
+      groupSelector: '.frame-hook-color-quick',
+      attrName: 'hcolor',
+      inputId: 'inputFrameHookColor',
+      setActive: v => { frameCustomHookColorActive = v; },
+      resolveAutoHex: (_, autoC) => autoC.hookColor,
+      syncButtons: syncFrameHookColorButtons,
     });
 
-    const onWmColorPickerChange = () => {
-      frameCustomBottomWmColorActive = true;
-      syncFrameWmColorButtons();
-      syncFormToFrameVariant();
-      renderFrameLiveStage();
-      triggerFrameAutoSave();
-    };
-    $('inputFrameBottomWmColor')?.addEventListener('input', onWmColorPickerChange);
-    $('inputFrameBottomWmColor')?.addEventListener('change', onWmColorPickerChange);
+    bindFrameColorQuick({
+      groupSelector: '.frame-hook-accent-quick',
+      attrName: 'acolor',
+      inputId: 'inputFrameHookAccentColor',
+      setActive: v => { frameCustomHookAccentActive = v; },
+      resolveAutoHex: curV => curV?.autoHookPalette?.ink || '#8B3A50',
+      syncButtons: syncFrameHookAccentButtons,
+    });
 
-    document.querySelector('.frame-wm-color-quick')?.addEventListener('click', e => {
-      const btn = e.target.closest('button[data-wcolor]');
-      if (!btn) return;
-      const val = btn.dataset.wcolor;
-      if (val === 'auto') {
-        frameCustomBottomWmColorActive = false;
-        syncFormToFrameVariant();
-        const curV = state.currentFrameProject?.variants?.v1 || {};
-        const presetKey = $('frameBgPresetGrid')?.querySelector('.frame-bg-card.active')?.dataset.preset || curV.bgPreset || 'satin_blush';
-        const info = FRAME_PRESET_META[presetKey] || FRAME_PRESET_META.satin_blush;
-        const autoC = resolveAutoFrameColors(curV, info);
-        if ($('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = autoC.wmColor;
-      } else {
-        frameCustomBottomWmColorActive = true;
-        if ($('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = val;
-      }
-      syncFrameWmColorButtons();
-      syncFormToFrameVariant();
-      renderFrameLiveStage();
-      triggerFrameAutoSave();
+    bindFrameColorQuick({
+      groupSelector: '.frame-wm-color-quick',
+      attrName: 'wcolor',
+      inputId: 'inputFrameBottomWmColor',
+      setActive: v => { frameCustomBottomWmColorActive = v; },
+      resolveAutoHex: (_, autoC) => autoC.wmColor,
+      syncButtons: syncFrameWmColorButtons,
     });
 
     function adjustFrameWmSize(delta) {
@@ -12162,7 +12478,7 @@
       renderFrameCustomBgGallery(rel);
       syncFormToFrameVariant();
       renderFrameLiveStage();
-      triggerFrameAutoSave();
+      triggerFrameAutoSave({ immediate: true });
     });
 
     $('frameCustomBgGallery')?.addEventListener('keydown', e => {
@@ -12189,7 +12505,7 @@
       if (!frameCustomHookColorActive && $('inputFrameHookColor')) $('inputFrameHookColor').value = autoC.hookColor;
       if (!frameCustomBottomWmColorActive && $('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = autoC.wmColor;
       renderFrameLiveStage();
-      triggerFrameAutoSave();
+      triggerFrameAutoSave({ immediate: true });
     });
 
     $('frameBgPresetGrid')?.addEventListener('click', e => {
@@ -12201,7 +12517,7 @@
       if (!frameCustomBottomWmColorActive && $('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = info.wmColor;
       syncFormToFrameVariant();
       renderFrameLiveStage();
-      triggerFrameAutoSave();
+      triggerFrameAutoSave({ immediate: true });
     });
 
     // 8. Instant 0ms Sync for All Inputs & Sliders inside #studioLeftFrame
@@ -12221,6 +12537,7 @@
     });
 
     $('studioLeftFrame')?.addEventListener('input', e => {
+      if (e.target.id === 'inputFrameHookColor' || e.target.id === 'inputFrameHookAccentColor' || e.target.id === 'inputFrameBottomWmColor') return;
       if (e.target.id === 'inputFrameSocialUrl') {
         syncFormToFrameVariant();
         triggerFrameAutoSave();
@@ -12232,7 +12549,14 @@
     });
 
     $('studioLeftFrame')?.addEventListener('change', e => {
-      if (e.target.id === 'selectFrameProject' || e.target.id === 'frameVideoUploadInput' || e.target.id === 'frameBgUploadInput') return;
+      if (
+        e.target.id === 'selectFrameProject' ||
+        e.target.id === 'frameVideoUploadInput' ||
+        e.target.id === 'frameBgUploadInput' ||
+        e.target.id === 'inputFrameHookColor' ||
+        e.target.id === 'inputFrameHookAccentColor' ||
+        e.target.id === 'inputFrameBottomWmColor'
+      ) return;
       syncFormToFrameVariant();
       renderFrameLiveStage();
       triggerFrameAutoSave();
@@ -12337,13 +12661,35 @@
       syncFrameMuteButtonUI();
     });
 
-    // 10. Generate Caption Template, Copy Caption, Save Cover JPG, & Trigger Render
+    // 10. Produk 2 Toggle, Generate Caption Template, Copy Caption, Save Cover JPG, & Trigger Render
+    $('btnAddFrameProduct2')?.addEventListener('click', () => {
+      setFrameProduct2Open(true);
+      $('inputFrameProductName2')?.focus();
+    });
+
+    $('btnRemoveFrameProduct2')?.addEventListener('click', () => {
+      if ($('inputFrameProductName2')) $('inputFrameProductName2').value = '';
+      if ($('inputFrameCategory2')) $('inputFrameCategory2').value = '';
+      if ($('inputFrameAffiliateUrl2')) $('inputFrameAffiliateUrl2').value = '';
+      if ($('inputFrameSecondaryUrl2')) $('inputFrameSecondaryUrl2').value = '';
+      if ($('inputFrameImageUrl2')) $('inputFrameImageUrl2').value = '';
+      setFrameProduct2Open(false);
+      syncFrameProductImage2Preview('');
+      syncFormToFrameVariant();
+      triggerFrameAutoSave();
+    });
+
     $('btnGenerateFrameCaption')?.addEventListener('click', () => {
       const capEl = $('inputFrameCaption');
       if (!capEl) return;
-      const prodName = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || 'Produk Pilihan').trim();
+      const prodName1 = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || 'Produk Pilihan').trim();
+      const prodName2 = ($('inputFrameProductName2')?.value || state.currentFrameProject?.productName2 || '').trim();
+      const prodName = prodName2 ? `${prodName1} & ${prodName2}` : prodName1;
       const cat = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || 'Fashion').trim();
-      const spillNo = (state.currentFrameProject?.spillId || '[NO]').trim();
+      const rawSpillNo = (state.currentFrameProject?.spillId || '[NO]').trim();
+      const spillNo = rawSpillNo.includes(',')
+        ? rawSpillNo.split(',').map(s => s.trim()).filter(Boolean).join(' & ')
+        : rawSpillNo;
       const catLower = cat.toLowerCase();
       let hashtags = '#fashioninspo #hijabfashion #ootdfashion #viral #outfitoftheday';
       let followLine = '* Follow untuk inspo outfit lainnya';
@@ -12428,6 +12774,35 @@
         showToast({ type: 'warn', title: 'Video Belum Dipilih', message: 'Tempel link TikTok/IG atau upload file MP4 terlebih dahulu.' });
         return;
       }
+
+      const missingPublish = [
+        { ok: Boolean(($('inputFrameCategory')?.value || state.currentFrameProject.productCategory || '').trim()), label: 'Kategori', focusId: 'inputFrameCategory' },
+        { ok: Boolean(($('inputFrameCaption')?.value || fv1.tiktokCaption || '').trim()), label: 'Caption Posting', focusId: 'inputFrameCaption' },
+        { ok: Boolean(($('inputFrameImageUrl')?.value || state.currentFrameProject.productImageUrl || '').trim()), label: 'Link Foto Produk', focusId: 'inputFrameImageUrl' },
+      ].filter(item => !item.ok);
+
+      if (missingPublish.length > 0) {
+        const proceed = await showConfirmDialog({
+          title: 'Data Publish Belum Lengkap',
+          message: `Kolom berikut belum terisi: <strong>${missingPublish.map(m => m.label).join(', ')}</strong>.`,
+          subtext: 'Data ini digunakan untuk sinkronisasi ke katalog Spillbyna & affiliate-list-video. Tetap lanjutkan render sekarang?',
+          confirmText: 'Tetap Render',
+          cancelText: 'Lengkapi Dulu',
+          isDanger: false,
+        });
+        if (!proceed) {
+          $('frameWorkspaceTabs')?.querySelector('button[data-ftab="publish"]')?.click();
+          const firstMissingEl = $(missingPublish[0].focusId);
+          if (firstMissingEl) {
+            setTimeout(() => {
+              firstMissingEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              firstMissingEl.focus();
+            }, 60);
+          }
+          return;
+        }
+      }
+
       await saveCurrentFrameProjectNow({ silent: true });
 
       const frameStartBtn = $('btnFrameStartRender');
@@ -12626,6 +13001,10 @@
         const tokopediaUrl2 = (qs.get('tokopediaUrl2') || '').trim() || tokopediaParts[1] || '';
         const tokopediaUrl = [tokopediaParts[0] || '', tokopediaUrl2].filter(Boolean).join('\n');
         const thumbUrl = (qs.get('thumbUrl') || '').trim();
+        const productCategory = (qs.get('category') || '').trim();
+        const productName2 = (qs.get('productName2') || '').trim();
+        const productCategory2 = (qs.get('category2') || '').trim();
+        const productImageUrl2 = (qs.get('thumbUrl2') || '').trim();
         const shouldAutoDownload = qs.get('autoDownload') !== '0';
 
         switchTab('studio');
@@ -12651,7 +13030,11 @@
                 socialUrl: videoUrl || loaded.socialUrl || '',
                 affiliateUrl: shopeeUrl || loaded.affiliateUrl || '',
                 secondaryAffiliateUrl: tokopediaUrl || loaded.secondaryAffiliateUrl || '',
+                productCategory: productCategory || loaded.productCategory || '',
                 productImageUrl: thumbUrl || loaded.productImageUrl || '',
+                productName2: productName2 || loaded.productName2 || '',
+                productCategory2: productCategory2 || loaded.productCategory2 || '',
+                productImageUrl2: productImageUrl2 || loaded.productImageUrl2 || '',
                 variants: (loaded.variants && loaded.variants.v1) ? loaded.variants : {
                   v1: {
                     title: 'Variasi 1',
@@ -12700,7 +13083,11 @@
               socialUrl: videoUrl,
               affiliateUrl: shopeeUrl,
               secondaryAffiliateUrl: tokopediaUrl,
+              productCategory,
               productImageUrl: thumbUrl,
+              productName2,
+              productCategory2,
+              productImageUrl2,
               variants: {
                 v1: {
                   title: 'Variasi 1',
@@ -12733,7 +13120,14 @@
                 },
               },
             };
-            applyDefaultStyleToVariant(newProj.variants.v1);
+            const prevV = state.currentFrameProject?.variants?.v1;
+            const appliedDefault = applyDefaultStyleToVariant(newProj.variants.v1);
+            if (!appliedDefault && prevV) {
+              if (prevV.bgMode) newProj.variants.v1.bgMode = prevV.bgMode;
+              if (prevV.bgPreset) newProj.variants.v1.bgPreset = prevV.bgPreset;
+              if (prevV.bgCustomSrc) newProj.variants.v1.bgCustomSrc = prevV.bgCustomSrc;
+              if (prevV.bgDimOpacity !== undefined) newProj.variants.v1.bgDimOpacity = prevV.bgDimOpacity;
+            }
             await fetch(`/api/frame-projects/${encodeURIComponent(slug)}`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },

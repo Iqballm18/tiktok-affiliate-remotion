@@ -188,7 +188,12 @@ function hasSrcFilesChanged(sinceTime) {
       }
       return false;
     };
-    return checkDir(srcDir);
+    if (checkDir(srcDir)) return true;
+    const sharedTemplates = path.resolve(__dirname, 'web', 'hook-templates.js');
+    if (fs.existsSync(sharedTemplates) && fs.statSync(sharedTemplates).mtimeMs > sinceTime) {
+      return true;
+    }
+    return false;
   } catch (_) {
     return true;
   }
@@ -290,7 +295,7 @@ function getDirSizeBytes(dirPath) {
  * Membersihkan folder sementara Remotion (remotion-webpack-bundle-* & remotion_previews lama)
  * di direktori temp OS agar penyimpanan C: tidak penuh.
  */
-export function cleanupRemotionTemp({ maxAgeMs = 1000 * 60 * 60 * 2, onLog = () => {} } = {}) {
+export function cleanupRemotionTemp({ maxAgeMs = 1000 * 60 * 60 * 2, onLog = () => { } } = {}) {
   const tmpDir = os.tmpdir();
   const now = Date.now();
   let deletedCount = 0;

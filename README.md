@@ -50,6 +50,27 @@ Di Web Studio:
 
 ---
 
+## Template Hook Video Bingkai & Warna Auto
+
+Menu **Studio produksi → Video Bingkai → 2. Tulis Hook** punya **24 template** dalam 4 kategori
+(Editorial 8, Tulisan Tangan 5, Modern & Pop 6, Label & Kartu 5). Tiap chip menampilkan
+pratinjau langsung di atas background yang sedang dipilih.
+
+**Auto warna** (tombol `Auto`, default) memilih warna dari background asli, bukan hitam/putih tetap:
+
+- Zona yang diukur adalah area tempat hook dan watermark benar-benar berada.
+- Foto sendiri: piksel zona itu diukur. Video (Blur Video / Video Latar): 4 frame disampel
+  dan dipilih warna yang aman di semuanya.
+- Teks dipilih lewat rasio kontras WCAG dan membawa nada background (tone-on-tone).
+  Warna aksen, isian stabilo/label dan kertas sticky note ikut otomatis.
+- Latar ramai atau kontras rendah memperkuat bayangan otomatis. Bila tetap sulit terbaca,
+  info di bawah toolbar menyarankan template berlatar (Kapsul, Label, Stiker, Sticky Note).
+- Memilih warna manual menonaktifkan Auto untuk teks; klik `Auto` untuk kembali.
+
+**Menambah template:** tambah satu blok `add({...})` di `web/hook-templates.js`. File ini
+dipakai bersama oleh pratinjau web dan render Remotion, jadi hasilnya selalu sama.
+Bila memakai font baru, tambahkan juga ke `web/index.html` dan `src/load-theme-fonts.ts`.
+
 ## 🎯 Render Multi-Platform (TikTok & Instagram Reels)
 
 Studio ini mendukung rendering terpisah atau simultan untuk kedua platform affiliate utama:
