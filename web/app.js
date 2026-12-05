@@ -11331,7 +11331,7 @@
     if (!grid || !tabs) return;
     const activeId = HT.resolveId(v.hookFont || $('selectFrameHookFont')?.value);
     const activeCat = HT.getTemplate(activeId).cat;
-    if (!frameHookCat) frameHookCat = activeCat;
+    if (!frameHookCat || !HT.categories.some(c => c.id === frameHookCat)) frameHookCat = activeCat;
 
     const isPresetBg = !frameBgKey(v);
     const stageBg = isPresetBg ? presetInfo.cls : '';

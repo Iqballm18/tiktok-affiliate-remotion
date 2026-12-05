@@ -490,9 +490,8 @@
 
     var CATEGORIES = [
       { id: 'editorial', name: 'Editorial' },
-      { id: 'tangan', name: 'Tulisan Tangan' },
-      { id: 'modern', name: 'Modern & Pop' },
-      { id: 'label', name: 'Label & Kartu' },
+      { id: 'modern', name: 'Modern' },
+      { id: 'label', name: 'Kartu & Label' },
     ];
 
     var TEMPLATES = [];
@@ -533,56 +532,10 @@
       return o;
     }
 
-    /* ---------- EDITORIAL ---------- */
-    add({
-      id: 'serif_editorial', name: 'Editorial', cat: 'editorial', fm: 1.06, lh: 1.16, cw: 0.44,
-      desc: 'Cormorant · quiet luxury, abaya & dress',
-      build: function (c) { return { box: typo(c, FONTS.cormorant, 600, 1.06, 1.16, '-0.005em') }; },
-    });
-    add({
-      id: 'italic_grace', name: 'Miring', cat: 'editorial', fm: 1.12, lh: 1.12, cw: 0.4,
-      desc: 'Instrument Serif Italic · tren utama Reels fashion',
-      build: function (c) { return { box: typo(c, FONTS.instrument, 400, 1.12, 1.12, '0em', { fontStyle: 'italic' }) }; },
-    });
-    add({
-      id: 'bodoni_vogue', name: 'Vogue', cat: 'editorial', fm: 0.96, lh: 1.16, cw: 0.5,
-      desc: 'Bodoni Moda · majalah fashion & kondangan',
-      build: function (c) { return { box: typo(c, FONTS.bodoni, 600, 0.96, 1.16, '-0.01em') }; },
-    });
-    add({
-      id: 'dm_serif', name: 'Klasik', cat: 'editorial', fm: 0.98, lh: 1.16, cw: 0.5,
-      desc: 'DM Serif Display · tegas & jelas di layar HP',
-      build: function (c) { return { box: typo(c, FONTS.dmserif, 400, 0.98, 1.16, '-0.005em') }; },
-    });
-    add({
-      id: 'fraunces_soft', name: 'Soft Serif', cat: 'editorial', fm: 0.92, lh: 1.18, cw: 0.52,
-      desc: 'Fraunces · serif hangat gaya Pinterest lookbook',
-      build: function (c) { return { box: typo(c, FONTS.fraunces, 600, 0.92, 1.18, '-0.01em') }; },
-    });
-    add({
-      id: 'quote_serif', name: 'Kutipan', cat: 'editorial', hasAccent: true, fm: 1.1, lh: 1.14, cw: 0.42,
-      desc: 'Italic dalam tanda kutip beraksen · cocok untuk testimoni',
-      build: function (c) {
-        function mark(extra) {
-          var s = { color: c.ink, fontSize: '1.4em', lineHeight: '0', verticalAlign: '-0.14em', textShadow: 'none' };
-          for (var k in extra) s[k] = extra[k];
-          return s;
-        }
-        return {
-          box: typo(c, FONTS.instrument, 400, 1.1, 1.14, '0em', { fontStyle: 'italic' }),
-          parts: function (text, i, n) {
-            var out = [];
-            if (i === 0) out.push({ text: '\u201C', style: mark({ marginRight: '0.05em' }) });
-            out.push({ text: text });
-            if (i === n - 1) out.push({ text: '\u201D', style: mark({ marginLeft: '0.05em' }) });
-            return out;
-          },
-        };
-      },
-    });
+    /* ---------- EDITORIAL (Lookbook & 2-Gaya Halus) ---------- */
     add({
       id: 'eyebrow_serif', name: 'Label+Judul', cat: 'editorial', hasAccent: true, fm: 1.25, lh: 1.1, cw: 0.4,
-      desc: 'Baris 1 = label kecil kapital, baris 2 = judul italic',
+      desc: 'Baris 1 = label kecil kapital, baris 2 = judul italic elegan',
       build: function (c) {
         return {
           box: typo(c, FONTS.instrument, 400, 1.25, 1.1, '0em', { fontStyle: 'italic' }),
@@ -600,152 +553,178 @@
       },
     });
     add({
-      id: 'rule_lines', name: 'Garis Majalah', cat: 'editorial', hasAccent: true, fm: 0.86, lh: 1.3, cw: 0.62, padX: 14, padY: 18,
-      desc: 'Kapital berjarak dengan garis atas & bawah ala cover majalah',
+      id: 'quote_serif', name: 'Kutipan', cat: 'editorial', hasAccent: true, fm: 1.1, lh: 1.14, cw: 0.42,
+      desc: 'Italic dalam tanda kutip beraksen · cocok untuk testimoni',
       build: function (c) {
+        function mark(extra) {
+          var s = { color: c.ink, fontSize: '1.24em', lineHeight: '0', verticalAlign: '-0.08em', opacity: '0.9', textShadow: 'none' };
+          for (var k in extra) s[k] = extra[k];
+          return s;
+        }
         return {
-          box: typo(c, FONTS.cormorant, 700, 0.86, 1.3, '0.14em', {
-            textTransform: 'uppercase',
-            borderTop: c.u(2.5) + ' solid ' + c.ink,
-            borderBottom: c.u(2.5) + ' solid ' + c.ink,
-            padding: c.u(18) + ' ' + c.u(14) + ' ' + c.u(18) + ' calc(' + c.u(14) + ' + 0.14em)',
-          }),
+          box: typo(c, FONTS.instrument, 400, 1.1, 1.14, '0em', { fontStyle: 'italic' }),
+          parts: function (text, i, n) {
+            var out = [];
+            if (i === 0) out.push({ text: '\u201C', style: mark({ marginRight: '0.06em' }) });
+            out.push({ text: text });
+            if (i === n - 1) out.push({ text: '\u201D', style: mark({ marginLeft: '0.06em' }) });
+            return out;
+          },
         };
       },
     });
-
-    /* ---------- TULISAN TANGAN ---------- */
     add({
-      id: 'handwritten_note', name: 'Catatan', cat: 'tangan', fm: 1.22, lh: 1.08, cw: 0.38,
-      desc: 'Caveat · tulisan tangan santai untuk spill harian',
-      build: function (c) { return { box: typo(c, FONTS.caveat, 700, 1.22, 1.08, '0.005em') }; },
-    });
-    add({
-      id: 'coquette_script', name: 'Coquette', cat: 'tangan', fm: 1.16, lh: 1.14, cw: 0.42,
-      desc: 'Dancing Script · feminin untuk dress/oneset',
-      build: function (c) { return { box: typo(c, FONTS.dancing, 700, 1.16, 1.14, '0em') }; },
-    });
-    add({
-      id: 'script_duo', name: 'Duo Script', cat: 'tangan', hasAccent: true, fm: 1.3, lh: 1.15, cw: 0.42,
-      desc: 'Baris awal serif tipis, baris akhir script besar beraksen',
+      id: 'title_sub', name: 'Judul+Sub', cat: 'editorial', hasAccent: true, fm: 1.22, lh: 1.12, cw: 0.42,
+      desc: 'Judul italic besar di atas, sub-label kapital rapi di bawah',
       build: function (c) {
         return {
-          box: typo(c, FONTS.dancing, 700, 1, 1.15, '0em'),
+          box: typo(c, FONTS.instrument, 400, 1.22, 1.12, '0em', { fontStyle: 'italic' }),
           line: function (i, n) {
-            if (n === 1 || i === n - 1) {
-              return { fontFamily: FONTS.dancing, fontWeight: 700, fontSize: px(c.size * (n === 1 ? 1.3 : 1.55)), color: c.ink, lineHeight: '1.1' };
+            if (n > 1 && i === n - 1) {
+              return {
+                display: 'inline-block', marginTop: c.u(10),
+                fontFamily: FONTS.dmsans, fontStyle: 'normal', fontWeight: 700,
+                fontSize: px(c.size * 0.42), letterSpacing: '0.26em', paddingLeft: '0.26em',
+                textTransform: 'uppercase', color: c.ink, lineHeight: '1.6', textShadow: 'none',
+              };
             }
-            return { fontFamily: FONTS.cormorant, fontWeight: 600, fontSize: px(c.size * 0.8), letterSpacing: '0.02em', color: c.color };
+            return {};
           },
         };
       },
     });
     add({
-      id: 'underline_scribble', name: 'Garis Tangan', cat: 'tangan', hasAccent: true, fm: 1.25, lh: 1.14, cw: 0.38,
-      desc: 'Caveat dengan garis bawah bergelombang ala coretan spidol',
+      id: 'pill_eyebrow', name: 'Pil+Judul', cat: 'editorial', hasAccent: true, fm: 1.2, lh: 1.12, cw: 0.42, padY: 10,
+      desc: 'Pil mikro halus di atas + judul italic besar · rapi di latar ramai',
       build: function (c) {
+        var pillText = isDarkColor(c.ink) ? '#FFFFFF' : '#1F1715';
         return {
-          box: typo(c, FONTS.caveat, 700, 1.25, 1.14, '0.005em'),
-          line: {
-            textDecoration: 'underline wavy', textDecorationColor: c.ink, textDecorationThickness: '0.06em',
-            textUnderlineOffset: '0.16em', textDecorationSkipInk: 'none',
+          box: typo(c, FONTS.instrument, 400, 1.2, 1.12, '0em', { fontStyle: 'italic' }),
+          line: function (i, n) {
+            if (n > 1 && i === 0) {
+              return {
+                display: 'inline-block', marginBottom: c.u(12),
+                fontFamily: FONTS.dmsans, fontStyle: 'normal', fontWeight: 700,
+                fontSize: px(c.size * 0.39), letterSpacing: '0.2em', paddingLeft: '0.2em',
+                textTransform: 'uppercase', color: pillText, background: rgbaHex(c.ink, 0.9),
+                padding: c.u(7) + ' ' + c.u(20) + ' ' + c.u(7) + ' calc(' + c.u(20) + ' + 0.2em)',
+                borderRadius: '999px', lineHeight: '1.3', textShadow: 'none',
+                boxShadow: '0 ' + c.u(6) + ' ' + c.u(16) + ' rgba(0, 0, 0, 0.14)',
+              };
+            }
+            return {};
           },
         };
       },
     });
     add({
-      id: 'sticky_note', name: 'Sticky Note', cat: 'tangan', hasAccent: true, fm: 1.08, lh: 1.12, cw: 0.38, padX: 40, padY: 26,
-      desc: 'Kertas catatan miring dengan bayangan · gaya “spill” santai',
+      id: 'divider_serif', name: 'Garis Halus', cat: 'editorial', hasAccent: true, fm: 1.06, lh: 1.16, cw: 0.46, padY: 8,
+      desc: 'Label dengan garis tipis lembut + judul Cormorant lookbook',
       build: function (c) {
-        var P = c.P, paper, ink;
-        ink = c.userColor ? c.color : P.darkText;
-        if (c.hasAccent) paper = c.ink;
-        else paper = c.userColor ? (isDarkColor(c.color) ? P.fillLight : P.fillDeep) : P.fillLight;
         return {
-          box: {
-            fontFamily: FONTS.caveat, fontWeight: 700, fontSize: px(c.size * 1.08), lineHeight: '1.12', color: ink,
-            background: 'linear-gradient(180deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0) 34%), ' + paper,
-            padding: c.u(24) + ' ' + c.u(40) + ' ' + c.u(28), borderRadius: c.u(6), transform: 'rotate(-2deg)',
-            boxShadow: '0 ' + c.u(16) + ' ' + c.u(30) + ' rgba(30, 20, 16, 0.22), 0 ' + c.u(2) + ' ' + c.u(5) + ' rgba(30, 20, 16, 0.14)',
+          box: typo(c, FONTS.cormorant, 600, 1.06, 1.16, '-0.005em'),
+          line: function (i, n) {
+            if (n > 1 && i === 0) {
+              return {
+                display: 'inline-block',
+                fontFamily: FONTS.dmsans, fontStyle: 'normal', fontWeight: 700,
+                fontSize: px(c.size * 0.42), letterSpacing: '0.26em', paddingLeft: '0.26em',
+                textTransform: 'uppercase', color: c.ink, lineHeight: '1.5', textShadow: 'none',
+                borderBottom: c.u(2) + ' solid ' + rgbaHex(c.ink, 0.55),
+                paddingBottom: c.u(8), marginBottom: c.u(10),
+              };
+            }
+            return {};
           },
         };
       },
+    });
+    add({
+      id: 'serif_editorial', name: 'Editorial', cat: 'editorial', fm: 1.06, lh: 1.16, cw: 0.44,
+      desc: 'Cormorant · quiet luxury, abaya & dress',
+      build: function (c) { return { box: typo(c, FONTS.cormorant, 600, 1.06, 1.16, '-0.005em') }; },
     });
 
-    /* ---------- MODERN & POP ---------- */
+    /* ---------- MODERN (Mix Sans Rapat & Editorial) ---------- */
     add({
-      id: 'clean_sans', name: 'Clean', cat: 'modern', fm: 0.86, lh: 1.22, cw: 0.54,
-      desc: 'Plus Jakarta Sans · clean-girl modern & rapi',
-      build: function (c) { return { box: typo(c, FONTS.jakarta, 700, 0.86, 1.22, '-0.02em') }; },
+      id: 'modern_italic', name: 'Modern+Miring', cat: 'modern', hasAccent: true, fm: 1.08, lh: 1.14, cw: 0.5,
+      desc: 'Sans modern tegas dipadu baris italic beraksen ala lookbook',
+      build: function (c) {
+        return {
+          box: typo(c, FONTS.dmsans, 700, 0.86, 1.16, '-0.025em'),
+          line: function (i, n) {
+            if (n > 1 && i === n - 1) {
+              return {
+                fontFamily: FONTS.instrument, fontStyle: 'italic', fontWeight: 400,
+                fontSize: px(c.size * 1.24), letterSpacing: '0em', lineHeight: '1.1', color: c.ink,
+              };
+            }
+            return {};
+          },
+        };
+      },
+    });
+    add({
+      id: 'italic_modern', name: 'Miring+Modern', cat: 'modern', hasAccent: true, fm: 1.04, lh: 1.15, cw: 0.5,
+      desc: 'Pembuka italic lembut + judul modern bold rapat ala Magnific',
+      build: function (c) {
+        return {
+          box: typo(c, FONTS.dmsans, 700, 0.88, 1.16, '-0.025em'),
+          line: function (i, n) {
+            if (n > 1 && i === 0) {
+              return {
+                fontFamily: FONTS.instrument, fontStyle: 'italic', fontWeight: 400,
+                fontSize: px(c.size * 1.04), letterSpacing: '0em', lineHeight: '1.2', color: c.ink,
+              };
+            }
+            return {};
+          },
+        };
+      },
+    });
+    add({
+      id: 'clean_sans', name: 'Modern', cat: 'modern', fm: 0.88, lh: 1.18, cw: 0.54,
+      desc: 'DM Sans Bold rapat ala platform kreatif modern',
+      build: function (c) { return { box: typo(c, FONTS.dmsans, 700, 0.88, 1.18, '-0.025em') }; },
     });
     add({
       id: 'spaced_caps', name: 'Caps Mewah', cat: 'modern', fm: 0.56, lh: 1.75, cw: 0.9,
       desc: 'Kapital berjarak lebar · kesan butik & minimalis',
       build: function (c) {
-        return { box: typo(c, FONTS.jakarta, 600, 0.56, 1.75, '0.26em', { textTransform: 'uppercase', paddingLeft: '0.26em' }) };
+        return { box: typo(c, FONTS.jakarta, 600, 0.56, 1.75, '0.24em', { textTransform: 'uppercase', paddingLeft: '0.24em' }) };
       },
     });
     add({
-      id: 'bold_impact', name: 'Impact', cat: 'modern', fm: 1.6, lh: 0.98, cw: 0.38,
-      desc: 'Bebas Neue besar · hook tegas untuk promo & flash sale',
-      build: function (c) {
-        return { box: typo(c, FONTS.bebas, 400, 1.6, 0.98, '0.015em', { textTransform: 'uppercase' }) };
-      },
+      id: 'italic_grace', name: 'Miring', cat: 'modern', fm: 1.12, lh: 1.12, cw: 0.4,
+      desc: 'Instrument Serif Italic · bersih & feminin untuk fashion',
+      build: function (c) { return { box: typo(c, FONTS.instrument, 400, 1.12, 1.12, '0em', { fontStyle: 'italic' }) }; },
     });
+
+    /* ---------- KARTU & LABEL (Bersih untuk Latar Ramai) ---------- */
     add({
-      id: 'retro_shadow', name: 'Retro 3D', cat: 'modern', hasAccent: true, fm: 0.92, lh: 1.2, cw: 0.56,
-      desc: 'Huruf tebal dengan bayangan keras berwarna · gen-z playful',
+      id: 'glass_card', name: 'Kaca', cat: 'label', hasAccent: true, fm: 0.8, lh: 1.28, cw: 0.54, padX: 40, padY: 22,
+      desc: 'Kartu kaca buram (frosted) · elegan di atas foto/video',
       build: function (c) {
-        // Bayangan keras harus BEDA dari warna teks: pakai aksen manual bila diisi, atau pastel/aksen Auto.
-        var d = c.hasAccent ? c.ink : (c.userColor ? c.P.ink : c.P.mode === 'light' ? c.P.fillLight : c.P.ink);
-        if (!c.hasAccent && c.userColor && colorDistance(cssToRgb(c.color), cssToRgb(d)) < 90) d = isDarkColor(c.color) ? c.P.fillLight : c.P.fillDeep;
+        var darkText = isDarkColor(c.color);
+        var blur = 'blur(' + c.u(18) + ') saturate(1.5)';
+        var bg = c.hasAccent ? rgbaHex(c.ink, 0.38) : (darkText ? 'rgba(255, 255, 255, 0.36)' : 'rgba(20, 16, 15, 0.34)');
+        var borderCol = c.hasAccent ? rgbaHex(c.ink, 0.65) : (darkText ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 255, 255, 0.36)');
         return {
-          box: typo(c, FONTS.jakarta, 800, 0.92, 1.2, '-0.02em', {
-            textShadow: '0.05em 0.05em 0 ' + d + ', 0.1em 0.1em 0 ' + d + ', 0.1em 0.1em 0.12em rgba(0, 0, 0, 0.25)',
-          }),
-        };
-      },
-    });
-    add({
-      id: 'gradient_glow', name: 'Gradien', cat: 'modern', hasAccent: true, fm: 0.94, lh: 1.2, cw: 0.56,
-      desc: 'Gradasi dua warna dari nada background (atau kombinasi warna utama + aksen)',
-      build: function (c) {
-        var halo = isDarkColor(c.P.ink) ? '255, 255, 255' : '0, 0, 0';
-        var shadowFilter = 'drop-shadow(0 ' + c.u(3) + ' ' + c.u(10) + ' rgba(' + halo + ', 0.35))';
-        var solidOnly = c.userColor && !c.hasAccent;
-        var gStart = c.userColor ? c.color : c.P.ink;
-        var gEnd = c.hasAccent ? c.ink : c.P.ink2;
-        return {
-          box: typo(c, FONTS.jakarta, 800, 0.94, 1.2, '-0.025em', { textShadow: 'none', filter: shadowFilter }),
-          line: solidOnly ? {} : {
-            backgroundImage: 'linear-gradient(100deg, ' + gStart + ', ' + gEnd + ')',
-            WebkitBackgroundClip: 'text', backgroundClip: 'text',
-            WebkitTextFillColor: 'transparent', color: 'transparent',
-            WebkitBoxDecorationBreak: 'clone', boxDecorationBreak: 'clone',
+          box: {
+            fontFamily: FONTS.dmsans, fontWeight: 700, fontSize: px(c.size * 0.8), lineHeight: '1.28', letterSpacing: '-0.02em',
+            color: c.color, textShadow: 'none',
+            background: bg,
+            backdropFilter: blur, WebkitBackdropFilter: blur,
+            border: c.u(1.5) + ' solid ' + borderCol,
+            borderRadius: c.u(30), padding: c.u(22) + ' ' + c.u(40),
+            boxShadow: '0 ' + c.u(14) + ' ' + c.u(34) + ' rgba(30, 20, 16, 0.14)',
           },
         };
       },
     });
     add({
-      id: 'sticker_outline', name: 'Stiker', cat: 'modern', hasAccent: true, fm: 1.0, lh: 1.14, cw: 0.56,
-      desc: 'Huruf tebal dengan kontur tebal ala stiker TikTok · aman di latar ramai',
-      build: function (c) {
-        var outline = c.hasAccent ? c.ink : (isDarkColor(c.color) ? '#FFFFFF' : '#1B1513');
-        return {
-          box: typo(c, FONTS.jakarta, 800, 1.0, 1.14, '-0.02em', {
-            textShadow: 'none',
-            WebkitTextStroke: px(c.size * 0.2) + ' ' + outline,
-            paintOrder: 'stroke fill',
-            filter: 'drop-shadow(0 ' + c.u(6) + ' ' + c.u(10) + ' rgba(0, 0, 0, 0.28))',
-          }),
-        };
-      },
-    });
-
-    /* ---------- LABEL & KARTU ---------- */
-    add({
       id: 'soft_pill', name: 'Kapsul', cat: 'label', hasAccent: true, fm: 0.78, lh: 1.3, cw: 0.54, padX: 34, padY: 16,
-      desc: 'Kapsul terang native Reels · aman di latar ramai',
+      desc: 'Kapsul terang lembut · aman di latar ramai',
       build: function (c) {
         var P = c.P;
         var darkText = c.userColor ? isDarkColor(c.color) : true;
@@ -754,7 +733,7 @@
         var ring = border ? ', 0 0 0 ' + c.u(1.5) + ' ' + border : '';
         return {
           box: {
-            fontFamily: FONTS.jakarta, fontWeight: 700, fontSize: px(c.size * 0.78), lineHeight: '1.3', letterSpacing: '-0.015em',
+            fontFamily: FONTS.dmsans, fontWeight: 700, fontSize: px(c.size * 0.78), lineHeight: '1.3', letterSpacing: '-0.02em',
             color: c.userColor ? c.color : P.darkText, background: rgbaHex(plate, 0.94),
             padding: c.u(16) + ' ' + c.u(34), borderRadius: c.u(28),
             boxShadow: '0 ' + c.u(10) + ' ' + c.u(28) + ' rgba(36, 24, 22, 0.14)' + ring, textShadow: 'none',
@@ -773,7 +752,7 @@
         var ring = border ? ', 0 0 0 ' + c.u(1.5) + ' ' + border : '';
         return {
           box: {
-            fontFamily: FONTS.jakarta, fontWeight: 700, fontSize: px(c.size * 0.78), lineHeight: '1.3', letterSpacing: '-0.015em',
+            fontFamily: FONTS.dmsans, fontWeight: 700, fontSize: px(c.size * 0.78), lineHeight: '1.3', letterSpacing: '-0.02em',
             color: c.userColor ? c.color : P.lightText, background: rgbaHex(plate, 0.9),
             padding: c.u(16) + ' ' + c.u(34), borderRadius: c.u(28),
             boxShadow: '0 ' + c.u(12) + ' ' + c.u(30) + ' rgba(0, 0, 0, 0.28)' + ring, textShadow: 'none',
@@ -782,30 +761,15 @@
       },
     });
     add({
-      id: 'marker_stabilo', name: 'Stabilo', cat: 'label', hasAccent: true, fm: 0.84, lh: 1.5, cw: 0.55,
-      desc: 'Highlight stabilo di separuh bawah tiap baris',
-      build: function (c) {
-        var fill = c.hasAccent ? c.ink : (isDarkColor(c.color) ? c.P.fillLight : c.P.fillDeep);
-        return {
-          box: typo(c, FONTS.jakarta, 800, 0.84, 1.5, '-0.02em', { textShadow: c.P.boost > 0.3 ? c.shadow : 'none' }),
-          line: {
-            display: 'inline', padding: '0 0.3em',
-            background: 'linear-gradient(transparent 50%, ' + fill + ' 50%, ' + fill + ' 94%, transparent 94%)',
-            WebkitBoxDecorationBreak: 'clone', boxDecorationBreak: 'clone',
-          },
-        };
-      },
-    });
-    add({
       id: 'label_lines', name: 'Label', cat: 'label', hasAccent: true, fm: 0.78, lh: 1.55, cw: 0.56, padX: 28, padY: 6,
-      desc: 'Tiap baris di dalam label berwarna ala caption TikTok',
+      desc: 'Tiap baris di dalam label berwarna ala caption Reels',
       build: function (c) {
         var P = c.P, plate, text;
         text = c.userColor ? c.color : P.darkText;
         if (c.hasAccent) plate = c.ink;
         else plate = c.userColor ? (isDarkColor(text) ? P.fillLight : P.fillDeep) : P.fillLight;
         return {
-          box: typo(c, FONTS.jakarta, 800, 0.78, 1.55, '-0.015em', { color: text, textShadow: 'none' }),
+          box: typo(c, FONTS.dmsans, 700, 0.78, 1.55, '-0.02em', { color: text, textShadow: 'none' }),
           line: {
             display: 'inline', background: plate, color: text, padding: '0.12em 0.5em', borderRadius: '0.35em',
             WebkitBoxDecorationBreak: 'clone', boxDecorationBreak: 'clone',
@@ -813,35 +777,31 @@
         };
       },
     });
-    add({
-      id: 'glass_card', name: 'Kaca', cat: 'label', hasAccent: true, fm: 0.8, lh: 1.28, cw: 0.54, padX: 40, padY: 22,
-      desc: 'Kartu kaca buram (frosted) · elegan di atas foto/video',
-      build: function (c) {
-        var darkText = isDarkColor(c.color);
-        var blur = 'blur(' + c.u(18) + ') saturate(1.5)';
-        var bg = c.hasAccent ? rgbaHex(c.ink, 0.38) : (darkText ? 'rgba(255, 255, 255, 0.36)' : 'rgba(20, 16, 15, 0.34)');
-        var borderCol = c.hasAccent ? rgbaHex(c.ink, 0.65) : (darkText ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 255, 255, 0.36)');
-        return {
-          box: {
-            fontFamily: FONTS.jakarta, fontWeight: 700, fontSize: px(c.size * 0.8), lineHeight: '1.28', letterSpacing: '-0.015em',
-            color: c.color, textShadow: 'none',
-            background: bg,
-            backdropFilter: blur, WebkitBackdropFilter: blur,
-            border: c.u(1.5) + ' solid ' + borderCol,
-            borderRadius: c.u(30), padding: c.u(22) + ' ' + c.u(40),
-            boxShadow: '0 ' + c.u(14) + ' ' + c.u(34) + ' rgba(30, 20, 16, 0.14)',
-          },
-        };
-      },
-    });
 
     /** Kunci lama (proyek tersimpan) -> template yang sekarang berlaku. */
     var ALIASES = {
-      playfair_luxe: 'dm_serif',
-      glass_frosted: 'serif_editorial',
+      playfair_luxe: 'serif_editorial',
+      glass_frosted: 'glass_card',
       outline_bold: 'clean_sans',
-      cream_tag: 'fraunces_soft',
-      highlight_marker: 'clean_sans',
+      cream_tag: 'serif_editorial',
+      highlight_marker: 'label_lines',
+      clean_bold: 'clean_sans',
+      editorial: 'serif_editorial',
+      minimal_pill: 'soft_pill',
+      bodoni_vogue: 'serif_editorial',
+      dm_serif: 'serif_editorial',
+      fraunces_soft: 'serif_editorial',
+      rule_lines: 'divider_serif',
+      handwritten_note: 'quote_serif',
+      coquette_script: 'italic_grace',
+      script_duo: 'italic_modern',
+      underline_scribble: 'divider_serif',
+      sticky_note: 'soft_pill',
+      bold_impact: 'clean_sans',
+      retro_shadow: 'clean_sans',
+      gradient_glow: 'modern_italic',
+      sticker_outline: 'dark_pill',
+      marker_stabilo: 'label_lines',
     };
 
     var BY_ID = {};
