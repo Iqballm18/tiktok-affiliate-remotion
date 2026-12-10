@@ -1,8 +1,8 @@
 /**
  * frame-ai-helper.mjs
- * Integrasi OpenRouter / OpenAI-compatible API (default: deepseek/deepseek-v4.1-flash:free)
- * untuk generate 5 opsi Hook 2 baris, rekomendasi Tampilan Studio, dan Caption Video Bingkai
- * langsung dari kolase 4 frame video + docs/prompt-gemini-hook-bingkai.md.
+ * Integrasi OpenRouter API (default: meta/muse-ember-1.1:free + auto-fallback :free)
+ * untuk generate 5 opsi Hook 2 baris, rekomendasi Gaya Tulisan, dan Caption Video Bingkai
+ * menggunakan prompt penuh dari docs/prompt-gemini-hook-bingkai.md (Nama Produk + Kategori + Nomor Video).
  */
 
 import fs from 'node:fs';
@@ -11,11 +11,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 export const DEFAULT_AI_BASE_URL = 'https://openrouter.ai/api/v1';
-export const DEFAULT_AI_MODEL = 'meta/muse-ember-1.1:free';
+export const DEFAULT_AI_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
 const OPENROUTER_FREE_FALLBACK_MODELS = [
-  'meta/muse-ember-1.1:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
   'nvidia/nemotron-3.5-super-vl:free',
+  'meta/muse-ember-1.1:free',
   'google/gemma-4-31b-it:free',
   'openrouter/free',
 ];
@@ -96,6 +97,53 @@ export function maskApiKey(key) {
   if (!s) return '';
   if (s.length <= 10) return '••••••••';
   return `${s.slice(0, 8)}••••••${s.slice(-4)}`;
+}
+
+/**
+ * Bangun prompt teks penuh yang 100% mengikuti docs/prompt-gemini-hook-bingkai.md
+ * (seluruh Contoh Rasa Bahasa, aturan anti-slop v3, dan Aturan Caption lengkap),
+ * namun disesuaikan agar bekerja hanya dari Nama Produk, Kategori, dan Nomor Video (tanpa gambar).
+ */
+export function buildFrameTextOnlyPrompt({ docsDir = '', productName = '', category = '', videoNo = '', extraNotes = '' }) {
+  const cleanName = String(productName || '').trim();
+  const cleanCat = String(category || '').trim() || 'Fashion';
+  const cleanNo = String(videoNo || '').trim() || '[NO]';
+  const cleanExtra = String(extraNotes || '').trim();
+  const nameWithNotes = cleanExtra ? `${cleanName} (${cleanExtra})` : cleanName;
+
+  if (docsDir) {
+    const promptFilePath = path.join(docsDir, 'prompt-gemini-hook-bingkai.md');
+    if (fs.existsSync(promptFilePath)) {
+      const md = fs.readFileSync(promptFilePath, 'utf8');
+      const m = md.match(/````text\r?\n([\s\S]*?)\r?\n````/);
+      let fullPrompt = m ? m[1].trim() : '';
+      if (fullPrompt) {
+        // Sesuaikan bagian input visual menjadi input teks (Nama Produk + Kategori) sambil mempertahankan 100% aturan & contoh rasa bahasa
+        fullPrompt = fullPrompt
+          .replace(
+            /TUGAS:\r?\n[^\r\n]+/,
+            'TUGAS:\nBerdasarkan Nama produk dan Kategori yang saya berikan di bagian bawah (tanpa lampiran gambar/video), tulis 5 pilihan HOOK 2 BARIS untuk ruang latar atas video bingkai 9:16, lalu rekomendasi tampilan studio dan caption siap posting.'
+          )
+          .replace(
+            /LANGKAH ANALISIS \(JANGAN DILEWATI\):[\s\S]*?(?=\r?\nTUJUAN HOOK:)/,
+            'LANGKAH ANALISIS (JANGAN DILEWATI):\n1. Fokus pada Nama produk dan Kategori yang diberikan (jenis barang, potongan/kegunaan umum yang wajar dari nama produknya, dan momen pakai yang relevan untuk penonton).\n2. Jangan mengarang klaim harga, diskon, jumlah terjual, BPOM, atau detail spesifik yang tidak tertulis. Tetap hasilkan 5 hook dan caption lengkap tanpa menolak.\n'
+          )
+          .replace(/^Nama \/ detail produk:.*$/m, `Nama / detail produk: ${nameWithNotes}`)
+          .replace(/^Kategori:.*$/m, `Kategori: ${cleanCat}`)
+          .replace(/^Nomor Bio \(opsional, mis\. 001\):.*$/m, `Nomor Bio (opsional, mis. 001): ${cleanNo}`);
+        return fullPrompt;
+      }
+    }
+  }
+
+  return [
+    'Kamu adalah copywriter konten pendek TikTok dan Instagram dengan gaya teman dekat: hangat, wajar, santai, bebas bahasa brosur kaku, dan bebas pola kalimat AI.',
+    '',
+    'DATA PRODUK:',
+    `Nama produk: ${nameWithNotes}`,
+    `Kategori: ${cleanCat}`,
+    `Nomor keranjang / bio: ${cleanNo}`,
+  ].join('\n');
 }
 
 /**
@@ -295,6 +343,15 @@ export function parseFrameAiResponse(rawText) {
   };
 }
 
+export function applyVideoNoToCaption(caption, videoNo) {
+  const cleanCaption = String(caption || '').trim();
+  const cleanNo = String(videoNo || '').trim();
+  if (!cleanCaption || !cleanNo) return cleanCaption;
+  return cleanCaption
+    .replace(/\[(NO|NOMOR)\]/gi, cleanNo)
+    .replace(new RegExp(`\\[${cleanNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`, 'g'), cleanNo);
+}
+
 function extractAssistantText(payload) {
   const msg = payload?.choices?.[0]?.message;
   if (!msg) return '';
@@ -357,13 +414,15 @@ function formatProviderError(status, errBodyText, model) {
   if (status === 429) {
     return `Limit gratis OpenRouter sementara tercapai (429 Rate Limit). Tunggu sebentar lalu coba lagi.${msg ? ` Detail: ${msg}` : ''}`;
   }
+  if (status === 503) {
+    return `Server OpenRouter untuk "${model}" sedang sibuk (503). Tunggu beberapa detik lalu klik Generate Ulang.`;
+  }
   return `OpenRouter mengembalikan error ${status}: ${msg || 'Permintaan gagal.'}`;
 }
 
 /**
  * Panggil OpenRouter Chat Completions API untuk Video Bingkai.
- * Mendukung auto-fallback antar model :free (vision + teks) saat 429/404/kosong,
- * serta pengaturan reasoning otomatis agar cepat (~6-8 detik) dan tidak terpotong.
+ * Mendukung auto-fallback antar model :free saat 429/404/kosong serta pengaturan reasoning otomatis.
  */
 export async function generateFrameAiCopy({
   apiKey,
@@ -386,15 +445,13 @@ export async function generateFrameAiCopy({
     ? [primaryModel, ...OPENROUTER_FREE_FALLBACK_MODELS.filter(m => m !== primaryModel)]
     : [primaryModel];
 
-  const callOpenRouter = async (targetModel, attachImage, reasoningMode) => {
-    const userContent = attachImage && imageDataUrl
+  const callApi = async (targetModel, reasoningMode) => {
+    const userContent = imageDataUrl
       ? [
         { type: 'text', text: promptText },
         { type: 'image_url', image_url: { url: imageDataUrl } },
       ]
-      : (imageDataUrl
-        ? `${promptText}\n\n(Catatan sistem: gambar tidak dapat dilampirkan pada rute model ini, fokus gunakan Nama/detail produk & Kategori di atas secara akurat tanpa mengarang klaim palsu.)`
-        : promptText);
+      : promptText;
 
     const payload = {
       model: targetModel,
@@ -451,7 +508,7 @@ export async function generateFrameAiCopy({
       };
     } catch (err) {
       if (err?.name === 'AbortError') {
-        const te = new Error(`Model "${targetModel}" melebihi batas waktu (60 detik).`);
+        const te = new Error(`Permintaan ke OpenRouter (${targetModel}) melebihi batas waktu (60 detik). Coba lagi.`);
         te.status = 504;
         throw te;
       }
@@ -464,55 +521,36 @@ export async function generateFrameAiCopy({
   let lastError = null;
   for (let mIdx = 0; mIdx < modelQueue.length; mIdx++) {
     const targetModel = modelQueue[mIdx];
-    let usedVision = Boolean(imageDataUrl);
     let reasoningMode = /meta\/muse-ember/i.test(targetModel) ? 'low' : 'off';
+    onLog(`[AI HOOK] Memanggil OpenRouter: ${targetModel}...`);
 
-    onLog(`[AI HOOK] Memanggil OpenRouter: ${targetModel} (${usedVision ? 'vision + teks' : 'teks saja'})...`);
-
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const result = await callOpenRouter(targetModel, usedVision, reasoningMode);
+        const result = await callApi(targetModel, reasoningMode);
         const rawText = String(result?.rawText || '').trim();
         if (!rawText) {
           throw Object.assign(new Error(`Model "${targetModel}" mengembalikan respons kosong.`), { status: 502 });
         }
         const parsed = parseFrameAiResponse(rawText);
-        if (!parsed.hooks.length && !parsed.caption && !parsed.unclear && mIdx + 1 < modelQueue.length) {
+        if (!parsed.hooks.length && !parsed.caption && mIdx + 1 < modelQueue.length) {
           throw Object.assign(new Error(`Format respons "${targetModel}" tidak lengkap.`), { status: 502 });
         }
         onLog(`[AI HOOK] Selesai! ${parsed.hooks.length} opsi hook & caption berhasil dibuat (${result.model || targetModel}).`);
         return {
           model: result.model || targetModel,
-          usedVision,
+          usedVision: Boolean(imageDataUrl),
           usage: result.usage || null,
           rawText,
           parsed,
         };
       } catch (err) {
         lastError = err;
-        if (err?.status === 401 || err?.status === 402) {
-          throw err;
-        }
+        if (err?.status === 401 || err?.status === 402) throw err;
         const rawLower = String(err?.rawBody || err?.message || '').toLowerCase();
-        const isReasoningMandatory =
-          reasoningMode === 'off' &&
-          (err?.status === 400 || err?.status === 422) &&
-          /reasoning/i.test(rawLower);
-        const isVisionRejected =
-          usedVision &&
-          (err?.status === 400 || err?.status === 422 || err?.status === 404) &&
-          /(image|vision|multimodal|media|unsupported|content.*string)/i.test(rawLower);
-
-        if (isReasoningMandatory) {
+        if (reasoningMode === 'off' && (err?.status === 400 || err?.status === 422) && /reasoning/i.test(rawLower)) {
           reasoningMode = 'low';
           continue;
         }
-        if (isVisionRejected) {
-          onLog(`[AI HOOK] ${targetModel} menolak gambar, coba ulang mode teks...`);
-          usedVision = false;
-          continue;
-        }
-        // 429 / 404 / 5xx / respons kosong -> lanjut ke model :free cadangan berikutnya
         if (mIdx + 1 < modelQueue.length) {
           onLog(`[AI HOOK] ${targetModel} gagal (${err.message}), otomatis beralih ke ${modelQueue[mIdx + 1]}...`);
           break;

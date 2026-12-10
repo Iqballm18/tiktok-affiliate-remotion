@@ -29,8 +29,8 @@ import {
   DEFAULT_AI_BASE_URL,
   DEFAULT_AI_MODEL,
   maskApiKey,
-  buildFramePromptText,
-  extractCollageDataUrl,
+  buildFrameTextOnlyPrompt,
+  applyVideoNoToCaption,
   generateFrameAiCopy,
 } from './scripts/frame-ai-helper.mjs';
 import Tiktok from '@tobyg74/tiktok-api-dl';
@@ -1752,7 +1752,7 @@ const server = http.createServer(async (req, res) => {
 
   // 4c-0c. API: Konfigurasi OpenRouter AI (Khusus Menu Video Bingkai, disimpan lokal di config.json)
   const buildAiConfigPayload = (cfg) => {
-    const rawKey = String(cfg.aiApiKey || cfg.aiProviderKeys?.openrouter || process.env.OPENROUTER_API_KEY || '').trim();
+    const rawKey = String(cfg.aiApiKey || process.env.OPENROUTER_API_KEY || '').trim();
     return {
       hasApiKey: Boolean(rawKey),
       apiKeyMasked: maskApiKey(rawKey),
@@ -1804,7 +1804,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 4c-0d. API: Generate 5 Opsi Hook + Tampilan Studio + Caption via OpenRouter (Khusus Video Bingkai)
+  // 4c-0d. API: Generate 5 Opsi Hook + Gaya Tulisan + Caption via OpenRouter (Khusus Video Bingkai, hanya kirim Nama Produk & Kategori)
   if (pathname === '/api/frame/ai-generate' && req.method === 'POST') {
     let body = '';
     req.on('data', chunk => { body += chunk; });
@@ -1815,18 +1815,17 @@ const server = http.createServer(async (req, res) => {
       };
       try {
         const {
-          videoSrc = '',
           productName = '',
           category = '',
+          videoNo = '',
           spillId = '',
           extraNotes = '',
           apiKey = '',
           model = '',
-          useVision = true,
         } = JSON.parse(body || '{}');
 
         const cfg = loadConfig();
-        const effectiveKey = String(apiKey || cfg.aiApiKey || cfg.aiProviderKeys?.openrouter || process.env.OPENROUTER_API_KEY || '').trim();
+        const effectiveKey = String(apiKey || cfg.aiApiKey || process.env.OPENROUTER_API_KEY || '').trim();
         const effectiveModel = String(model || cfg.aiModel || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
 
         if (!effectiveKey) {
@@ -1837,25 +1836,21 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
-        let collageDataUrl = '';
-        if (useVision && videoSrc) {
-          const inputPath = resolvePublicFilePath(videoSrc);
-          if (inputPath && fs.existsSync(inputPath)) {
-            const dur = getVideoDurationSec(videoSrc) || 10;
-            collageDataUrl = await extractCollageDataUrl({
-              inputPath,
-              durationSec: dur,
-              format: 'jpeg',
-              width: 380,
-            });
-          }
+        const cleanName = String(productName || '').trim();
+        const cleanCategory = String(category || '').trim();
+        if (!cleanName) {
+          sendJson(400, {
+            error: 'Nama produk wajib diisi sebelum Generate AI.',
+          });
+          return;
         }
 
-        const promptText = buildFramePromptText({
+        const effectiveNo = String(videoNo || spillId || '').trim();
+        const promptText = buildFrameTextOnlyPrompt({
           docsDir: path.join(__dirname, 'docs'),
-          productName,
-          category,
-          spillId,
+          productName: cleanName,
+          category: cleanCategory,
+          videoNo: effectiveNo,
           extraNotes,
         });
 
@@ -1864,15 +1859,18 @@ const server = http.createServer(async (req, res) => {
           baseUrl: DEFAULT_AI_BASE_URL,
           model: effectiveModel,
           promptText,
-          imageDataUrl: collageDataUrl,
+          imageDataUrl: '',
           onLog: appendLog,
         });
+
+        if (effectiveNo && result?.parsed?.caption) {
+          result.parsed.caption = applyVideoNoToCaption(result.parsed.caption, effectiveNo);
+        }
 
         sendJson(200, {
           success: true,
           model: result.model,
-          usedVision: result.usedVision,
-          collageDataUrl,
+          videoNo: effectiveNo,
           parsed: result.parsed,
           rawText: result.rawText,
           usage: result.usage,
@@ -2191,18 +2189,56 @@ const server = http.createServer(async (req, res) => {
           emitEnhance(100, 'done', 'AI Upscale selesai!');
         }
 
+        const unlinkWithRetry = async (targetPath, maxAttempts = 6, delayMs = 250) => {
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            if (!fs.existsSync(targetPath)) return true;
+            try {
+              fs.unlinkSync(targetPath);
+              return true;
+            } catch (delErr) {
+              const code = String(delErr?.code || '');
+              const retryable = code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+              if (!retryable || attempt === maxAttempts) {
+                throw delErr;
+              }
+              await new Promise(r => setTimeout(r, delayMs * attempt));
+            }
+          }
+          return !fs.existsSync(targetPath);
+        };
+
         // Ganti file tujuan secara atomik lalu hapus video sumber lama agar folder tetap bersih
         if (fs.existsSync(outFullPath)) {
-          try { fs.unlinkSync(outFullPath); } catch (_) { }
+          try { await unlinkWithRetry(outFullPath); } catch (_) { }
         }
         fs.renameSync(tempOutFullPath, outFullPath);
 
-        if (path.resolve(inputPath) !== path.resolve(outFullPath) && fs.existsSync(inputPath)) {
+        const resolvedOut = path.resolve(outFullPath);
+        const frameStudioRoot = path.resolve(PUBLIC_DIR, 'frame-studio');
+        const isIsolatedProjectDir = path.resolve(path.dirname(dirPath)) === frameStudioRoot;
+        const filesToCleanup = new Set();
+        if (path.resolve(inputPath) !== resolvedOut && fs.existsSync(inputPath)) {
+          filesToCleanup.add(path.resolve(inputPath));
+        }
+        if (isIsolatedProjectDir && fs.existsSync(dirPath)) {
           try {
-            fs.unlinkSync(inputPath);
-            appendLog(`[CLEANUP] Video lama dihapus otomatis: ${videoSrc}`);
+            for (const entry of fs.readdirSync(dirPath)) {
+              if (!/\.(mp4|mov|webm|mkv)$/i.test(entry)) continue;
+              const full = path.resolve(dirPath, entry);
+              if (full !== resolvedOut) {
+                filesToCleanup.add(full);
+              }
+            }
+          } catch (_) { }
+        }
+
+        for (const oldFile of filesToCleanup) {
+          const relOld = path.relative(PUBLIC_DIR, oldFile).replace(/\\/g, '/');
+          try {
+            await unlinkWithRetry(oldFile);
+            appendLog(`[CLEANUP] Video lama dihapus otomatis: ${relOld}`);
           } catch (delErr) {
-            appendLog(`[CLEANUP WARN] Video lama gagal dihapus (${delErr.message})`);
+            appendLog(`[CLEANUP WARN] Video lama gagal dihapus (${relOld}: ${delErr.message})`);
           }
         }
 

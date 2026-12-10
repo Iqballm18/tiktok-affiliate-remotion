@@ -12640,7 +12640,7 @@
             loaded: true,
             hasApiKey: Boolean(data.hasApiKey),
             apiKeyMasked: data.apiKeyMasked || '',
-            model: data.model || 'meta/muse-ember-1.1:free',
+            model: data.model || 'nvidia/nemotron-3-ultra-550b-a55b:free',
           };
         }
       } catch (_) { }
@@ -12673,29 +12673,12 @@
         syncFrameHookStyleChips(studio.hookFont);
         applied.push(studio.hookFontLabel || studio.hookFont);
       }
-      if (studio.bgPreset) {
-        const presetBtn = $('frameBgModeSeg')?.querySelector('button[data-bgmode="preset"]');
-        if (presetBtn) {
-          $('frameBgModeSeg').querySelectorAll('button[data-bgmode]').forEach(b => b.classList.toggle('active', b === presetBtn));
-        }
-        if ($('frameBgPresetGrid')) {
-          $('frameBgPresetGrid').style.display = 'grid';
-          $('frameBgPresetGrid').querySelectorAll('.frame-bg-card').forEach(c => {
-            c.classList.toggle('active', c.dataset.preset === studio.bgPreset);
-          });
-        }
-        if ($('frameCustomBgBox')) $('frameCustomBgBox').style.display = 'none';
-        const info = FRAME_PRESET_META[studio.bgPreset] || FRAME_PRESET_META.satin_blush;
-        if (!frameCustomHookColorActive && $('inputFrameHookColor')) $('inputFrameHookColor').value = info.hookColor;
-        if (!frameCustomBottomWmColorActive && $('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = info.wmColor;
-        applied.push(studio.backgroundLabel || studio.bgPreset);
-      }
       if (applied.length) {
         syncFormToFrameVariant();
         renderFrameLiveStage();
         triggerFrameAutoSave({ immediate: true });
         if (!silent) {
-          showToast({ type: 'success', title: 'Gaya Studio Diterapkan', message: applied.join(' · ') });
+          showToast({ type: 'success', title: 'Gaya Tulisan Diterapkan', message: applied.join(' · ') });
         }
       }
     }
@@ -12723,28 +12706,19 @@
         return;
       }
 
-      const { parsed, collageDataUrl, usedVision, rawText } = data;
+      const { parsed, videoNo, rawText } = data;
       area.style.display = 'flex';
-
-      const thumb = $('frameAiCollageThumb');
-      if (thumb) {
-        if (collageDataUrl) {
-          thumb.src = collageDataUrl;
-          thumb.style.display = 'block';
-        } else {
-          thumb.style.display = 'none';
-        }
-      }
 
       const modeBadge = $('frameAiModeBadge');
       if (modeBadge) {
-        modeBadge.textContent = usedVision ? 'Vision + Teks' : 'Mode Teks';
-        modeBadge.className = `frame-batch-pill ${usedVision ? 'ok' : 'warn'}`;
+        modeBadge.textContent = videoNo ? `No. ${videoNo}` : 'Mode Teks';
+        modeBadge.className = 'frame-batch-pill ok';
       }
       if ($('frameAiObsText')) {
-        $('frameAiObsText').textContent = parsed.observation || (parsed.unclear
-          ? 'AI menilai video/gambar kurang jelas. Isi kolom info tambahan di atas lalu generate ulang.'
-          : 'Analisis selesai.');
+        const sentName = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || '').trim();
+        const sentCat = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || '').trim();
+        const sentSummary = [sentName, sentCat ? `Kategori: ${sentCat}` : ''].filter(Boolean).join(' · ');
+        $('frameAiObsText').textContent = parsed.observation || sentSummary || 'Analisis selesai.';
       }
 
       const hooksList = $('frameAiHooksList');
@@ -12772,15 +12746,12 @@
       }
 
       const studioBox = $('frameAiStudioBox');
-      const hasStudio = Boolean(parsed.studio && (parsed.studio.bgPreset || parsed.studio.hookFont || parsed.studio.backgroundLabel || parsed.studio.hookFontLabel));
+      const hasStudio = Boolean(parsed.studio && (parsed.studio.hookFont || parsed.studio.hookFontLabel));
       if (studioBox) {
         studioBox.style.display = hasStudio ? 'flex' : 'none';
         if (hasStudio) {
-          const parts = [];
-          if (parsed.studio.backgroundLabel) parts.push(`BG: ${parsed.studio.backgroundLabel}`);
-          if (parsed.studio.hookFontLabel) parts.push(`Gaya: ${parsed.studio.hookFontLabel}`);
-          if ($('frameAiStudioSummary')) $('frameAiStudioSummary').textContent = parts.join('  |  ');
-          if ($('frameAiStudioReason')) $('frameAiStudioReason').textContent = parsed.studio.backgroundReason || '';
+          if ($('frameAiStudioSummary')) $('frameAiStudioSummary').textContent = `Gaya: ${parsed.studio.hookFontLabel || parsed.studio.hookFont}`;
+          if ($('frameAiStudioReason')) $('frameAiStudioReason').textContent = parsed.studio.backgroundReason || 'Background aktif tetap dipertahankan.';
         }
       }
 
@@ -12800,15 +12771,13 @@
       const origHtml = btn?.innerHTML || '';
       syncFormToFrameVariant();
 
-      const videoSrc = $('selectFrameVideo')?.value || state.currentFrameProject?.variants?.v1?.videoSrc || '';
       const productName = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || '').trim();
       const category = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || '').trim();
       const spillId = (state.currentFrameProject?.spillId || '').trim();
       const extraNotes = ($('inputFrameAiExtraNotes')?.value || '').trim();
-      const useVision = Boolean($('chkFrameAiUseVision')?.checked);
 
-      if (!videoSrc && !productName && !extraNotes) {
-        setFrameAiStatus('error', 'Unggah video atau isi Nama Produk terlebih dahulu agar AI tahu produknya.');
+      if (!productName) {
+        setFrameAiStatus('error', 'Isi Nama Produk terlebih dahulu agar AI bisa membuat hook & caption.');
         return;
       }
 
@@ -12830,21 +12799,18 @@
         btn.disabled = true;
         btn.innerHTML = '<span>Menganalisis...</span>';
       }
-      setFrameAiStatus('loading', useVision && videoSrc
-        ? `Membuat kolase 4 frame & menghubungi OpenRouter (${frameAiConfigState.model})...`
-        : `Menghubungi OpenRouter (${frameAiConfigState.model})...`);
+      setFrameAiStatus('loading', `Menghubungi OpenRouter (${frameAiConfigState.model})...`);
 
       try {
         const res = await fetch('/api/frame/ai-generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            videoSrc,
             productName,
             category,
+            videoNo: spillId,
             spillId,
             extraNotes,
-            useVision,
           }),
         });
         const data = await res.json();
@@ -12893,7 +12859,7 @@
 
     async function saveFrameAiConfig(silent = false) {
       const apiKey = ($('inputFrameAiApiKey')?.value || '').trim();
-      const model = ($('inputFrameAiModel')?.value || '').trim() || 'meta/muse-ember-1.1:free';
+      const model = ($('inputFrameAiModel')?.value || '').trim() || 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
       try {
         const res = await fetch('/api/ai/config', {
