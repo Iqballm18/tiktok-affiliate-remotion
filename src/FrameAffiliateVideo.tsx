@@ -300,11 +300,15 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
   });
 
   const hasValidMainVideo = Boolean(props.videoSrc && !props.isPlaceholder);
+  const hasMediaBg =
+    (props.bgMode === 'custom_image' && Boolean(props.bgCustomSrc)) ||
+    (props.bgMode === 'custom_video' && Boolean(props.bgCustomSrc)) ||
+    (props.bgMode === 'blur_video' && hasValidMainVideo);
 
   return (
-    <AbsoluteFill style={{ backgroundColor: '#F5E1DF', overflow: 'hidden' }}>
+    <AbsoluteFill style={{ backgroundColor: '#0d0e11', overflow: 'hidden' }}>
       {/* 1. LAYER BACKGROUND 9:16 */}
-      <AbsoluteFill style={{ background: presetInfo.cssBackground }}>
+      <AbsoluteFill style={{ background: hasMediaBg ? '#0d0e11' : presetInfo.cssBackground }}>
         {props.bgMode === 'preset' && props.bgPresetImageSrc ? (
           <Img
             src={staticFile(props.bgPresetImageSrc)}

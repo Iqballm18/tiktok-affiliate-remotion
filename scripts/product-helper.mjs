@@ -660,12 +660,19 @@ export function listFrameProjects() {
       const stat = fs.statSync(fullPath);
       const data = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
       const id = path.basename(f, '.json');
+      const v1 = data.variants?.v1 || {};
+      const videoSource = data.videoSource || v1.videoSrc || '';
       list.push({
         id,
         filename: f,
         studioMode: 'frame',
         name: data.name || id,
-        videoSource: data.videoSource || data.variants?.v1?.videoSrc || '',
+        videoSource,
+        hasVideo: Boolean(String(videoSource || '').trim()),
+        hasHook: Boolean(String(v1.hookText || '').trim()),
+        hasCategory: Boolean(String(data.productCategory || '').trim()),
+        hasCaption: Boolean(String(v1.tiktokCaption || '').trim()),
+        hasImageUrl: Boolean(String(data.productImageUrl || '').trim()),
         variantKeys: Object.keys(data.variants || { v1: {}, v2: {} }),
         createdAtMs: resolveCreatedMs(data, stat),
         mtime: stat.mtimeMs,

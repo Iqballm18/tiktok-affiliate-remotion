@@ -24,6 +24,15 @@ import {
 import os from 'os';
 import { renderProductVariant, renderProductStill, renderProductCover, syncPublicToBundle, syncSingleFileToCachedBundle, getOrBuildBundle, makeCancelSignal, cleanupRemotionTemp, warmupRemotionBrowser, closeRemotionBrowser } from './render.mjs';
 import { alignWhisperWithScript } from './scripts/align-captions.mjs';
+import { detectBestCoverFrame } from './scripts/smart-cover-frame.mjs';
+import {
+  DEFAULT_AI_BASE_URL,
+  DEFAULT_AI_MODEL,
+  maskApiKey,
+  buildFramePromptText,
+  extractCollageDataUrl,
+  generateFrameAiCopy,
+} from './scripts/frame-ai-helper.mjs';
 import Tiktok from '@tobyg74/tiktok-api-dl';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -222,10 +231,13 @@ cleanupOrphanedRenderFiles();
 // Global Render State
 const renderState = {
   runId: 0,
+  jobSeq: 0,
   isRendering: false,
   cancelled: false,
   cancelToken: null,
   cancelFn: null,
+  activeJob: null,
+  queue: [],
   activeProduct: null,
   activeVariant: 'v1',
   fps: config.defaultFps || 60,
@@ -261,6 +273,150 @@ function appendLog(line) {
   renderState.logs.push(line);
   if (renderState.logs.length > 500) renderState.logs.shift();
   broadcast('log', { text: line, timestamp: Date.now() });
+}
+
+function serializeRenderJob(job) {
+  if (!job) return null;
+  return {
+    jobId: job.jobId,
+    productId: job.productId || '',
+    productName: job.resolvedTitle || job.product?.name || job.productId || 'Video',
+    studioMode: job.studioMode || 'storyboard',
+    target: job.target || 'v1',
+    fps: job.fps || 30,
+    quality: job.quality || 'balanced',
+    queuedAt: job.queuedAt || '',
+  };
+}
+
+function serializeRenderQueueState() {
+  return {
+    isRendering: renderState.isRendering,
+    activeJob: serializeRenderJob(renderState.activeJob),
+    queue: (renderState.queue || []).map(serializeRenderJob),
+  };
+}
+
+function broadcastRenderQueue() {
+  broadcast('render_queue', serializeRenderQueueState());
+}
+
+function processNextRenderJob() {
+  if (renderState.isRendering) return;
+  if (!Array.isArray(renderState.queue) || renderState.queue.length === 0) return;
+  const nextJob = renderState.queue.shift();
+  if (!nextJob) return;
+  startRenderJob(nextJob);
+}
+
+function startRenderJob(job) {
+  const myRunId = ++renderState.runId;
+  renderState.isRendering = true;
+  renderState.cancelled = false;
+  renderState.activeJob = job;
+  renderState.activeProduct = job.resolvedTitle;
+  renderState.activeVariant = job.target || 'v1';
+  renderState.fps = parseInt(job.fps || '60', 10);
+  renderState.lastOutputs = [];
+  renderState.lastError = null;
+  renderState.currentProgress = {
+    step: 'Mempersiapkan Bundle & Props',
+    frame: 0,
+    totalFrames: 0,
+    percent: 0,
+    eta: 'Menghitung...',
+  };
+
+  broadcast('status', {
+    isRendering: true,
+    cancelled: false,
+    ...serializeRenderQueueState(),
+    ...renderState.currentProgress,
+  });
+  broadcastRenderQueue();
+
+  // Run render in background asynchronously (dilindungi myRunId agar cancel + re-render tidak saling menimpa)
+  (async () => {
+    try {
+      const variantsToRender = job.target === 'all'
+        ? Object.keys(job.product.variants || {})
+        : (job.target === '2' ? ['v2'] : (job.target === '1' ? ['v1'] : [job.target || 'v1']));
+
+      const renderedOutputs = [];
+      for (const vk of variantsToRender) {
+        if (renderState.runId !== myRunId || !renderState.isRendering || renderState.cancelled) break;
+        appendLog(`[RENDER] Memulai rendering varian ${vk} untuk ${job.resolvedTitle}...`);
+
+        const { cancelSignal, cancel } = makeCancelSignal();
+        renderState.cancelFn = cancel;
+
+        const vResult = await renderProductVariant({
+          productOrId: job.product,
+          variantKey: vk,
+          fpsOverride: renderState.fps,
+          customOutputName: job.resolvedTitle,
+          useGpu: job.useGpu,
+          quality: job.quality,
+          autoRenderCover: job.autoRenderCover !== false && !renderState.cancelled,
+          cancelSignal,
+          onLog: appendLog,
+          onProgress: (prog) => {
+            if (renderState.runId !== myRunId) return;
+            renderState.currentProgress = prog;
+            broadcast('progress', {
+              ...prog,
+              productId: job.productId || '',
+              productName: job.resolvedTitle || '',
+              studioMode: job.studioMode || 'storyboard',
+            });
+          },
+        });
+        if (vResult?.outFileName) renderedOutputs.push(vResult.outFileName);
+      }
+
+      if (renderState.runId !== myRunId) return;
+      renderState.cancelFn = null;
+      if (!renderState.isRendering || renderState.cancelled) {
+        cleanupOrphanedRenderFiles();
+        return;
+      }
+      renderState.lastOutputs = renderedOutputs;
+      renderState.isRendering = false;
+      renderState.activeJob = null;
+      appendLog(`[RENDER SELESAI] "${job.resolvedTitle}" berhasil diproduksi!`);
+      broadcast('done', {
+        code: 0,
+        outputs: renderedOutputs,
+        productId: job.productId || '',
+        productName: job.resolvedTitle || '',
+        studioMode: job.studioMode || 'storyboard',
+        remainingQueue: renderState.queue.length,
+      });
+      broadcastRenderQueue();
+      setImmediate(processNextRenderJob);
+    } catch (err) {
+      if (renderState.runId !== myRunId) return;
+      renderState.cancelFn = null;
+      cleanupOrphanedRenderFiles();
+      if (!renderState.isRendering || renderState.cancelled) return;
+      renderState.lastError = err.message;
+      renderState.isRendering = false;
+      renderState.activeJob = null;
+      appendLog(`[RENDER ERROR] (${job.resolvedTitle}) ${err.message}`);
+      broadcast('done', {
+        code: 1,
+        error: err.message,
+        productId: job.productId || '',
+        productName: job.resolvedTitle || '',
+        studioMode: job.studioMode || 'storyboard',
+        remainingQueue: renderState.queue.length,
+      });
+      broadcastRenderQueue();
+      setImmediate(processNextRenderJob);
+    }
+  })();
+
+  return myRunId;
 }
 
 // =============================================================
@@ -915,9 +1071,9 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
           product_price: incoming.product_price || existing.product_price || '',
           gdrive_thumbnail_url: incoming.gdrive_thumbnail_url || existing.gdrive_thumbnail_url || '',
           caption_notes: applySpillNumbersToCaption(
-          existing.caption_notes || incoming.caption_notes || '',
-          syncedSpillId || existing.spill_id || ''
-        ),
+            existing.caption_notes || incoming.caption_notes || '',
+            incoming.spill_id || existing.spill_id || ''
+          ),
         },
         incoming.spill_id || existing.spill_id || ''
       );
@@ -1291,7 +1447,8 @@ const server = http.createServer(async (req, res) => {
     });
     res.write('\n');
 
-    res.write(`event: status\ndata: ${JSON.stringify({ isRendering: renderState.isRendering, ...renderState.currentProgress })}\n\n`);
+    res.write(`event: status\ndata: ${JSON.stringify({ isRendering: renderState.isRendering, ...serializeRenderQueueState(), ...renderState.currentProgress })}\n\n`);
+    res.write(`event: render_queue\ndata: ${JSON.stringify(serializeRenderQueueState())}\n\n`);
     for (const log of renderState.logs.slice(-30)) {
       res.write(`event: log\ndata: ${JSON.stringify({ text: log })}\n\n`);
     }
@@ -1306,8 +1463,17 @@ const server = http.createServer(async (req, res) => {
 
   // 2. API: Global Config
   if (pathname === '/api/config' && req.method === 'GET') {
+    const safeCfg = { ...loadConfig() };
+    if ('aiApiKey' in safeCfg) {
+      safeCfg.hasAiApiKey = Boolean(String(safeCfg.aiApiKey || '').trim());
+      delete safeCfg.aiApiKey;
+    }
+    if ('aiProviderKeys' in safeCfg) {
+      safeCfg.hasAiApiKey = safeCfg.hasAiApiKey || Object.values(safeCfg.aiProviderKeys || {}).some(v => Boolean(String(v || '').trim()));
+      delete safeCfg.aiProviderKeys;
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(loadConfig()));
+    res.end(JSON.stringify(safeCfg));
     return;
   }
 
@@ -1345,6 +1511,8 @@ const server = http.createServer(async (req, res) => {
       progress: renderState.currentProgress,
       lastOutputs: renderState.lastOutputs || [],
       lastError: renderState.lastError || null,
+      activeJob: serializeRenderJob(renderState.activeJob),
+      queue: (renderState.queue || []).map(serializeRenderJob),
     }));
     return;
   }
@@ -1577,6 +1745,143 @@ const server = http.createServer(async (req, res) => {
         if (tmpPng && fs.existsSync(tmpPng)) {
           try { fs.unlinkSync(tmpPng); } catch (_) { }
         }
+      }
+    });
+    return;
+  }
+
+  // 4c-0c. API: Konfigurasi OpenRouter AI (Khusus Menu Video Bingkai, disimpan lokal di config.json)
+  const buildAiConfigPayload = (cfg) => {
+    const rawKey = String(cfg.aiApiKey || cfg.aiProviderKeys?.openrouter || process.env.OPENROUTER_API_KEY || '').trim();
+    return {
+      hasApiKey: Boolean(rawKey),
+      apiKeyMasked: maskApiKey(rawKey),
+      model: String(cfg.aiModel || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL,
+    };
+  };
+
+  if (pathname === '/api/ai/config' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(buildAiConfigPayload(loadConfig())));
+    return;
+  }
+
+  if (pathname === '/api/ai/config' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      const sendJson = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      try {
+        const { apiKey, clearApiKey, model } = JSON.parse(body || '{}');
+        const configPath = path.join(__dirname, 'config.json');
+        let cfg = {};
+        if (fs.existsSync(configPath)) {
+          cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        }
+        delete cfg.aiProvider;
+        delete cfg.aiProviderKeys;
+        delete cfg.aiBaseUrl;
+        if (clearApiKey) {
+          delete cfg.aiApiKey;
+        } else if (typeof apiKey === 'string' && apiKey.trim()) {
+          cfg.aiApiKey = apiKey.trim();
+        }
+        if (typeof model === 'string') {
+          cfg.aiModel = model.trim() || DEFAULT_AI_MODEL;
+        }
+        fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf8');
+        sendJson(200, {
+          success: true,
+          ...buildAiConfigPayload(cfg),
+        });
+      } catch (err) {
+        sendJson(500, { error: `Gagal menyimpan pengaturan OpenRouter: ${err.message}` });
+      }
+    });
+    return;
+  }
+
+  // 4c-0d. API: Generate 5 Opsi Hook + Tampilan Studio + Caption via OpenRouter (Khusus Video Bingkai)
+  if (pathname === '/api/frame/ai-generate' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', async () => {
+      const sendJson = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      try {
+        const {
+          videoSrc = '',
+          productName = '',
+          category = '',
+          spillId = '',
+          extraNotes = '',
+          apiKey = '',
+          model = '',
+          useVision = true,
+        } = JSON.parse(body || '{}');
+
+        const cfg = loadConfig();
+        const effectiveKey = String(apiKey || cfg.aiApiKey || cfg.aiProviderKeys?.openrouter || process.env.OPENROUTER_API_KEY || '').trim();
+        const effectiveModel = String(model || cfg.aiModel || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
+
+        if (!effectiveKey) {
+          sendJson(400, {
+            error: 'API Key OpenRouter belum diatur. Buka Pengaturan OpenRouter lalu masukkan API Key Anda.',
+            code: 'MISSING_API_KEY',
+          });
+          return;
+        }
+
+        let collageDataUrl = '';
+        if (useVision && videoSrc) {
+          const inputPath = resolvePublicFilePath(videoSrc);
+          if (inputPath && fs.existsSync(inputPath)) {
+            const dur = getVideoDurationSec(videoSrc) || 10;
+            collageDataUrl = await extractCollageDataUrl({
+              inputPath,
+              durationSec: dur,
+              format: 'jpeg',
+              width: 380,
+            });
+          }
+        }
+
+        const promptText = buildFramePromptText({
+          docsDir: path.join(__dirname, 'docs'),
+          productName,
+          category,
+          spillId,
+          extraNotes,
+        });
+
+        const result = await generateFrameAiCopy({
+          apiKey: effectiveKey,
+          baseUrl: DEFAULT_AI_BASE_URL,
+          model: effectiveModel,
+          promptText,
+          imageDataUrl: collageDataUrl,
+          onLog: appendLog,
+        });
+
+        sendJson(200, {
+          success: true,
+          model: result.model,
+          usedVision: result.usedVision,
+          collageDataUrl,
+          parsed: result.parsed,
+          rawText: result.rawText,
+          usage: result.usage,
+        });
+      } catch (err) {
+        appendLog(`[ERROR AI HOOK] ${err.message}`);
+        sendJson(err?.status && err.status >= 400 && err.status < 600 ? err.status : 500, {
+          error: err.message,
+        });
       }
     });
     return;
@@ -4435,14 +4740,49 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 12c. API: Auto Deteksi Frame Produk Terbaik untuk Cover Mode 1 (FFmpeg Smart-Frame Lokal)
+  if (pathname === '/api/cover/auto-detect' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', async () => {
+      const sendJson = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      try {
+        const { productId, productData, variantKey = 'v1' } = JSON.parse(body || '{}');
+        let targetProduct = productData || null;
+        if (!targetProduct && productId) {
+          targetProduct = loadProduct(productId);
+        }
+        if (!targetProduct) {
+          sendJson(400, { error: 'Data produk tidak ditemukan.' });
+          return;
+        }
+        const detected = await detectBestCoverFrame({
+          product: targetProduct,
+          variantKey,
+          publicDir: PUBLIC_DIR,
+          onLog: appendLog,
+        });
+        if (!detected) {
+          sendJson(404, { error: 'Tidak ada file video lokal pada 4 babak storyboard untuk dideteksi.' });
+          return;
+        }
+        sendJson(200, {
+          success: true,
+          ...detected,
+        });
+      } catch (err) {
+        appendLog(`[ERROR SMART COVER] ${err.message}`);
+        sendJson(500, { error: err.message });
+      }
+    });
+    return;
+  }
+
   // 13. API: Start Render (Pure Node via renderProductVariant)
   if (pathname === '/api/render' && req.method === 'POST') {
-    if (renderState.isRendering) {
-      res.writeHead(409, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Proses render sedang berlangsung. Harap tunggu atau batalkan terlebih dahulu.' }));
-      return;
-    }
-
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', async () => {
@@ -4488,84 +4828,89 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
-        const myRunId = ++renderState.runId;
-        renderState.isRendering = true;
-        renderState.cancelled = false;
-        renderState.activeProduct = resolvedTitle;
-        renderState.activeVariant = target || 'v1';
-        renderState.fps = parseInt(fps || '60', 10);
-        renderState.lastOutputs = [];
-        renderState.lastError = null;
-        renderState.currentProgress = {
-          step: 'Mempersiapkan Bundle & Props',
-          frame: 0,
-          totalFrames: 0,
-          percent: 0,
-          eta: 'Menghitung...',
+        const resolvedProductId = String(productId || product.id || '').trim();
+        const resolvedTarget = target || 'v1';
+        const studioMode = product?.studioMode === 'frame' ? 'frame' : 'storyboard';
+        const jobSnapshot = {
+          jobId: `rq_${Date.now()}_${++renderState.jobSeq}`,
+          productId: resolvedProductId,
+          resolvedTitle,
+          studioMode,
+          product: JSON.parse(JSON.stringify(product)),
+          target: resolvedTarget,
+          fps: parseInt(fps || '60', 10),
+          useGpu: Boolean(useGpu),
+          quality: quality || 'balanced',
+          autoRenderCover: autoRenderCover !== false,
+          queuedAt: new Date().toISOString(),
         };
 
-        broadcast('status', { isRendering: true, cancelled: false, ...renderState.currentProgress });
-
-        // Run render in background asynchronously (dilindungi myRunId agar cancel + re-render tidak saling menimpa)
-        (async () => {
-          try {
-            const variantsToRender = target === 'all'
-              ? Object.keys(product.variants || {})
-              : (target === '2' ? ['v2'] : (target === '1' ? ['v1'] : [target || 'v1']));
-
-            const renderedOutputs = [];
-            for (const vk of variantsToRender) {
-              if (renderState.runId !== myRunId || !renderState.isRendering || renderState.cancelled) break;
-              appendLog(`[RENDER] Memulai rendering varian ${vk} untuk ${resolvedTitle}...`);
-
-              const { cancelSignal, cancel } = makeCancelSignal();
-              renderState.cancelFn = cancel;
-
-              const vResult = await renderProductVariant({
-                productOrId: product,
-                variantKey: vk,
-                fpsOverride: renderState.fps,
-                customOutputName: resolvedTitle,
-                useGpu,
-                quality,
-                autoRenderCover: autoRenderCover !== false && !renderState.cancelled,
-                cancelSignal,
-                onLog: appendLog,
-                onProgress: (prog) => {
-                  if (renderState.runId !== myRunId) return;
-                  renderState.currentProgress = prog;
-                  broadcast('progress', prog);
-                },
-              });
-              if (vResult?.outFileName) renderedOutputs.push(vResult.outFileName);
-            }
-
-            if (renderState.runId !== myRunId) return;
-            renderState.cancelFn = null;
-            if (!renderState.isRendering || renderState.cancelled) {
-              cleanupOrphanedRenderFiles();
-              return;
-            }
-            renderState.lastOutputs = renderedOutputs;
-            renderState.isRendering = false;
-            appendLog(`[RENDER SELESAI] Semua variasi berhasil diproduksi!`);
-            broadcast('done', { code: 0, outputs: renderedOutputs });
-          } catch (err) {
-            if (renderState.runId !== myRunId) return;
-            renderState.cancelFn = null;
-            cleanupOrphanedRenderFiles();
-            if (!renderState.isRendering || renderState.cancelled) return;
-            renderState.lastError = err.message;
-            renderState.isRendering = false;
-            appendLog(`[RENDER ERROR] ${err.message}`);
-            broadcast('done', { code: 1, error: err.message });
+        if (renderState.isRendering) {
+          if (
+            renderState.activeJob &&
+            renderState.activeJob.productId === resolvedProductId &&
+            renderState.activeJob.target === resolvedTarget
+          ) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              success: true,
+              alreadyRendering: true,
+              queued: false,
+              jobId: renderState.activeJob.jobId,
+              message: `"${resolvedTitle}" sedang dirender saat ini.`,
+              ...serializeRenderQueueState(),
+            }));
+            return;
           }
-        })();
 
+          const existingIdx = renderState.queue.findIndex(
+            q => q.productId === resolvedProductId && q.target === resolvedTarget
+          );
+          if (existingIdx !== -1) {
+            renderState.queue[existingIdx].product = jobSnapshot.product;
+            renderState.queue[existingIdx].resolvedTitle = jobSnapshot.resolvedTitle;
+            broadcastRenderQueue();
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              success: true,
+              alreadyQueued: true,
+              queued: true,
+              position: existingIdx + 1,
+              jobId: renderState.queue[existingIdx].jobId,
+              message: `"${resolvedTitle}" sudah ada di antrean #${existingIdx + 1} (data diperbarui).`,
+              ...serializeRenderQueueState(),
+            }));
+            return;
+          }
+
+          renderState.queue.push(jobSnapshot);
+          const pos = renderState.queue.length;
+          appendLog(`[ANTREAN RENDER] "${resolvedTitle}" masuk antrean #${pos}.`);
+          broadcastRenderQueue();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: true,
+            queued: true,
+            position: pos,
+            jobId: jobSnapshot.jobId,
+            message: `"${resolvedTitle}" masuk antrean render #${pos}.`,
+            ...serializeRenderQueueState(),
+          }));
+          return;
+        }
+
+        const myRunId = startRenderJob(jobSnapshot);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true, runId: myRunId, message: 'Render dimulai di latar belakang' }));
+        res.end(JSON.stringify({
+          success: true,
+          queued: false,
+          runId: myRunId,
+          jobId: jobSnapshot.jobId,
+          message: 'Render dimulai di latar belakang',
+          ...serializeRenderQueueState(),
+        }));
       } catch (err) {
-        renderState.isRendering = false;
+        if (!renderState.activeJob) renderState.isRendering = false;
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: err.message }));
       }
@@ -4573,12 +4918,51 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 13b. API: Remove One Waiting Job from Render Queue
+  if (pathname === '/api/render-queue/remove' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      try {
+        const { jobId } = JSON.parse(body || '{}');
+        const idx = renderState.queue.findIndex(q => q.jobId === jobId);
+        if (idx === -1) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Item antrean tidak ditemukan atau sudah mulai dirender.' }));
+          return;
+        }
+        const [removed] = renderState.queue.splice(idx, 1);
+        appendLog(`[ANTREAN RENDER] "${removed.resolvedTitle}" dihapus dari antrean.`);
+        broadcastRenderQueue();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, removed: serializeRenderJob(removed), ...serializeRenderQueueState() }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+    });
+    return;
+  }
+
+  // 13c. API: Clear All Waiting Jobs from Render Queue
+  if (pathname === '/api/render-queue/clear' && req.method === 'POST') {
+    const count = renderState.queue.length;
+    renderState.queue = [];
+    if (count > 0) appendLog(`[ANTREAN RENDER] ${count} item menunggu dikosongkan dari antrean.`);
+    broadcastRenderQueue();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ success: true, cleared: count, ...serializeRenderQueueState() }));
+    return;
+  }
+
   // 14. API: Cancel Render
   if (pathname === '/api/cancel' && req.method === 'POST') {
     if (renderState.isRendering) {
-      appendLog('[WEB STUDIO] Membatalkan proses render...');
+      const cancelledJob = renderState.activeJob;
+      appendLog(`[WEB STUDIO] Membatalkan proses render${cancelledJob ? ` "${cancelledJob.resolvedTitle}"` : ''}...`);
       renderState.isRendering = false;
       renderState.cancelled = true;
+      renderState.activeJob = null;
       renderState.lastError = 'Render dibatalkan oleh pengguna';
       renderState.currentProgress = {
         ...renderState.currentProgress,
@@ -4592,11 +4976,21 @@ const server = http.createServer(async (req, res) => {
       setTimeout(() => {
         if (renderState.runId === cancelledRunId && !renderState.isRendering) {
           cleanupOrphanedRenderFiles();
+          processNextRenderJob();
         }
-      }, 800);
-      broadcast('done', { code: -1, cancelled: true, error: renderState.lastError });
+      }, 850);
+      broadcast('done', {
+        code: -1,
+        cancelled: true,
+        error: renderState.lastError,
+        productId: cancelledJob?.productId || '',
+        productName: cancelledJob?.resolvedTitle || '',
+        studioMode: cancelledJob?.studioMode || 'storyboard',
+        remainingQueue: renderState.queue.length,
+      });
+      broadcastRenderQueue();
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, cancelled: true, message: 'Render dibatalkan' }));
+      res.end(JSON.stringify({ success: true, cancelled: true, message: 'Render dibatalkan', ...serializeRenderQueueState() }));
     } else {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Tidak ada proses render yang sedang berjalan' }));

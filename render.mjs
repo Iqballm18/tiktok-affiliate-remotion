@@ -23,6 +23,7 @@ import {
   loadFrameProject,
   resolveFrameVariantProps,
 } from './scripts/product-helper.mjs';
+import { detectBestCoverFrame } from './scripts/smart-cover-frame.mjs';
 
 export { makeCancelSignal };
 
@@ -476,6 +477,24 @@ export async function renderProductVariant({
   const { compositionId, props, totalClipsSec, durationInFrames } = resolveProjectCompositionProps(product, variantKey, { fps });
   onLog(`[PROPS] Komposisi: ${compositionId} · Durasi video: ${totalClipsSec.toFixed(1)}s (${durationInFrames} frames @ ${fps}fps)`);
 
+  // Auto Smart-Frame untuk Mode 1 cover embed (jika belum pilih foto manual atau detik manual)
+  if (
+    compositionId === 'TikTokAffiliate' &&
+    props.coverEmbed &&
+    !props.coverImage &&
+    (props.coverFrameSec === undefined || props.coverFrameSec === null || props.coverFrameSec === '')
+  ) {
+    try {
+      const detected = await detectBestCoverFrame({ product, variantKey, publicDir: PUBLIC_DIR, onLog });
+      if (detected) {
+        props.coverClipIndex = detected.clipIndex;
+        props.coverFrameSec = detected.frameSec;
+      }
+    } catch (err) {
+      onLog(`[SMART COVER] Gagal deteksi otomatis (${err.message}), memakai frame default.`);
+    }
+  }
+
   // 2. Build or reuse bundle & tautkan aset public/ via junction 0ms
   const bundleLocation = await getOrBuildBundle(onLog);
 
@@ -627,6 +646,24 @@ export async function renderProductCover({
   const config = loadConfig();
   const enableGpu = config.enableGpuRender !== false;
   const { compositionId, props } = resolveProjectCompositionProps(product, variantKey, { renderMode: 'cover' });
+
+  // Auto Smart-Frame untuk Mode 1 cover JPG (jika belum pilih foto manual atau detik manual)
+  if (
+    compositionId === 'TikTokAffiliate' &&
+    !props.coverImage &&
+    (props.coverFrameSec === undefined || props.coverFrameSec === null || props.coverFrameSec === '')
+  ) {
+    onProgress({ step: 'sync', message: 'Mendeteksi frame produk terbaik...', percent: 30 });
+    try {
+      const detected = await detectBestCoverFrame({ product, variantKey, publicDir: PUBLIC_DIR, onLog });
+      if (detected) {
+        props.coverClipIndex = detected.clipIndex;
+        props.coverFrameSec = detected.frameSec;
+      }
+    } catch (err) {
+      onLog(`[SMART COVER] Gagal deteksi otomatis (${err.message}), memakai frame default.`);
+    }
+  }
 
   onProgress({ step: 'bundle', message: 'Mempersiapkan bundle Remotion...', percent: 45 });
   const bundleLocation = await getOrBuildBundle(onLog);

@@ -20,6 +20,12 @@
     activeTranscriptFile: null,
     activeTranscriptWords: [],
     isRendering: false,
+    renderQueue: {
+      activeJob: null,
+      queue: [],
+      activePercent: 0,
+      activeEta: '',
+    },
     importedProductCandidate: null,
     defaultWatermark: '',
     studioSubMode: 'storyboard',
@@ -4408,6 +4414,57 @@
     });
   }
 
+  $('btnAutoDetectCoverFrame')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const statusEl = $('coverAutoDetectStatus');
+    if (!state.currentProduct) {
+      showToast('Pilih produk terlebih dahulu.', 'error');
+      return;
+    }
+    syncFormToVariant();
+    const origHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg><span>Mendeteksi...</span>';
+    if (statusEl) statusEl.textContent = 'Menganalisis ketajaman & fokus produk di semua klip...';
+    try {
+      const res = await fetch('/api/cover/auto-detect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productId: state.currentProductId,
+          productData: state.currentProduct,
+          variantKey: state.activeVariant || 'v1',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Gagal mendeteksi frame produk.');
+      }
+      if (el.selectCoverImage && el.selectCoverImage.value !== '') {
+        syncSelectEl(el.selectCoverImage, '');
+      }
+      if (el.selectCoverClipIndex) {
+        syncSelectEl(el.selectCoverClipIndex, String(data.clipIndex));
+      }
+      if (el.inputCoverFrameSec) {
+        el.inputCoverFrameSec.value = String(data.frameSec);
+      }
+      syncFormToVariant();
+      renderCoverLiveCanvas();
+      triggerAutoSave();
+      if (statusEl) {
+        statusEl.textContent = `Terpilih: ${data.reason}`;
+      }
+      showToast(`Auto Deteksi selesai: Klip ${data.clipIndex + 1} (${data.frameSec}s)`, 'success');
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `Gagal: ${err.message}`;
+      showToast(err.message || 'Gagal mendeteksi frame produk.', 'error');
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  });
+
   document.addEventListener('clipsUpdated', () => {
     renderCoverLiveCanvas();
   });
@@ -7224,9 +7281,27 @@
       appendLog(data.text);
     });
 
+    es.addEventListener('render_queue', e => {
+      try {
+        const qData = JSON.parse(e.data);
+        state.renderQueue.activeJob = qData.activeJob || null;
+        state.renderQueue.queue = Array.isArray(qData.queue) ? qData.queue : [];
+        if (typeof qData.isRendering === 'boolean') state.isRendering = qData.isRendering;
+        if (!state.renderQueue.activeJob) {
+          state.renderQueue.activePercent = 0;
+          state.renderQueue.activeEta = '';
+        }
+        if (typeof syncFrameRenderButtonUI === 'function') syncFrameRenderButtonUI();
+        if (typeof renderFrameRenderQueueCard === 'function') renderFrameRenderQueueCard();
+        if (typeof renderFrameQuickSwitchBar === 'function') renderFrameQuickSwitchBar();
+      } catch (_) { }
+    });
+
     es.addEventListener('status', e => {
       const data = JSON.parse(e.data);
       state.isRendering = data.isRendering;
+      if ('activeJob' in data) state.renderQueue.activeJob = data.activeJob || null;
+      if (Array.isArray(data.queue)) state.renderQueue.queue = data.queue;
       el.btnCancelRender.style.display = data.isRendering ? 'inline-flex' : 'none';
       const frameCancelBtn = $('btnFrameCancelInline');
       if (frameCancelBtn) frameCancelBtn.style.display = data.isRendering ? 'inline-flex' : 'none';
@@ -7243,12 +7318,10 @@
             Mulai Render Video
           `;
         }
-        const frameBtn = $('btnFrameStartRender');
-        if (frameBtn) {
-          frameBtn.disabled = false;
-          frameBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> <span>Render Video MP4</span>`;
-        }
       }
+      if (typeof syncFrameRenderButtonUI === 'function') syncFrameRenderButtonUI();
+      if (typeof renderFrameRenderQueueCard === 'function') renderFrameRenderQueueCard();
+      if (typeof renderFrameQuickSwitchBar === 'function') renderFrameQuickSwitchBar();
     });
 
     es.addEventListener('frame_enhance_progress', e => {
@@ -7316,32 +7389,38 @@
         paneBtn.disabled = true;
         paneBtn.innerHTML = `⏳ Merender ${Math.round(pct)}%`;
       }
-      const frameBtn = $('btnFrameStartRender');
-      if (frameBtn) {
-        frameBtn.disabled = true;
-        const etaNote = p.eta && p.eta !== '-' ? ` · sisa ~${p.eta}` : '';
-        frameBtn.innerHTML = `<span>⏳</span> <span>Merender ${Math.round(pct)}%${etaNote}</span>`;
-      }
+      state.renderQueue.activePercent = Math.round(pct);
+      state.renderQueue.activeEta = (p.eta && p.eta !== '-') ? p.eta : '';
+      if (typeof syncFrameRenderButtonUI === 'function') syncFrameRenderButtonUI();
+      if (typeof renderFrameRenderQueueCard === 'function') renderFrameRenderQueueCard();
+      if (typeof renderFrameQuickSwitchBar === 'function') renderFrameQuickSwitchBar();
       const frameCancelBtn = $('btnFrameCancelInline');
       if (frameCancelBtn) frameCancelBtn.style.display = 'inline-flex';
       if (el.renderStatusPill) {
-        el.renderStatusPill.textContent = `Merender ${Math.round(pct)}%`;
+        const qCount = state.renderQueue.queue.length;
+        el.renderStatusPill.textContent = qCount > 0 ? `Merender ${Math.round(pct)}% (+${qCount} antre)` : `Merender ${Math.round(pct)}%`;
         el.renderStatusPill.className = 'pill amber';
       }
     });
 
     es.addEventListener('done', e => {
       const data = JSON.parse(e.data);
+      const hasMoreQueue = Number(data.remainingQueue || 0) > 0;
       state.isRendering = false;
+      state.renderQueue.activeJob = null;
+      state.renderQueue.activePercent = 0;
+      state.renderQueue.activeEta = '';
       el.btnStartRender.disabled = false;
-      el.btnCancelRender.style.display = 'none';
+      if (!hasMoreQueue) el.btnCancelRender.style.display = 'none';
 
       // Finish floating mini progress bar smoothly
       if (el.headerProgressFill) el.headerProgressFill.style.width = '100%';
-      setTimeout(() => {
-        if (el.headerProgressStrip) el.headerProgressStrip.style.display = 'none';
-        if (el.headerProgressFill) el.headerProgressFill.style.width = '0%';
-      }, 1400);
+      if (!hasMoreQueue) {
+        setTimeout(() => {
+          if (!state.isRendering && el.headerProgressStrip) el.headerProgressStrip.style.display = 'none';
+          if (!state.isRendering && el.headerProgressFill) el.headerProgressFill.style.width = '0%';
+        }, 1400);
+      }
 
       // Reset master render button
       if (el.btnStartRender) {
@@ -7357,28 +7436,25 @@
         paneBtn.disabled = false;
         paneBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> Mulai Render Video`;
       }
-      const frameBtn = $('btnFrameStartRender');
-      if (frameBtn) {
-        frameBtn.disabled = false;
-        frameBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> <span>Render Video MP4</span>`;
-      }
-      const frameCancelBtn = $('btnFrameCancelInline');
-      if (frameCancelBtn) frameCancelBtn.style.display = 'none';
+      if (typeof syncFrameRenderButtonUI === 'function') syncFrameRenderButtonUI();
+      if (typeof renderFrameRenderQueueCard === 'function') renderFrameRenderQueueCard();
+      if (typeof renderFrameQuickSwitchBar === 'function') renderFrameQuickSwitchBar();
 
       if (data.cancelled) {
-        el.renderStatusPill.textContent = 'Dibatalkan';
+        el.renderStatusPill.textContent = hasMoreQueue ? 'Lanjut Antrean' : 'Dibatalkan';
         el.renderStatusPill.className = 'pill neutral';
         appendLog('[CANCEL] Render dibatalkan oleh pengguna.');
       } else if (data.code === 0) {
-        el.renderStatusPill.textContent = 'Selesai';
+        el.renderStatusPill.textContent = hasMoreQueue ? 'Lanjut Antrean' : 'Selesai';
         el.renderStatusPill.className = 'pill emerald';
         el.progressBarFill.style.width = '100%';
         appendLog('[FINISH] Render selesai sempurna! Video siap diputar di galeri.', true);
         loadVideos();
 
         const firstOut = data.outputs?.[0];
+        const isFrameOutput = data.studioMode === 'frame' || String(firstOut || '').startsWith('video-bingkai/');
         let autoDriveTriggered = false;
-        if (state.studioSubMode === 'frame') {
+        if (isFrameOutput) {
           // Di mode Video Bingkai, pertahankan kanvas bersih & tampilkan Kartu Hasil Instan di bawah kanvas
           const resCard = $('frameResultCard');
           const resTitle = $('frameResultFileName');
@@ -7398,7 +7474,7 @@
             }
             if (resOpen) resOpen.href = outUrl;
             if (resDrive) resDrive.dataset.video = firstOut;
-            resCard.dataset.projectId = state.activeFrameProjectId || '';
+            resCard.dataset.projectId = data.productId || state.activeFrameProjectId || '';
             resCard.style.display = 'flex';
             updateAllQueueUI();
             if ($('chkFrameAutoUploadDrive')?.checked) {
@@ -10599,9 +10675,140 @@
           await selectFrameProjectById(wantedId);
         }
       }
+      renderFrameQuickSwitchBar();
+      syncFrameRenderButtonUI();
     } catch (err) {
       console.warn('[FRAME STUDIO] Gagal memuat proyek:', err);
     }
+  }
+
+  function syncFrameRenderButtonUI() {
+    const frameBtn = $('btnFrameStartRender');
+    const frameCancelBtn = $('btnFrameCancelInline');
+    const pid = state.activeFrameProjectId || '';
+    const activeJob = state.renderQueue?.activeJob || null;
+    const queue = state.renderQueue?.queue || [];
+
+    if (frameCancelBtn) {
+      frameCancelBtn.style.display = state.isRendering ? 'inline-flex' : 'none';
+    }
+    if (!frameBtn) return;
+
+    const isCurrentRendering = Boolean(state.isRendering && activeJob && activeJob.productId === pid);
+    const queuedIdx = queue.findIndex(q => q.productId === pid);
+
+    if (isCurrentRendering) {
+      frameBtn.disabled = true;
+      const pct = Number(state.renderQueue.activePercent || 0);
+      const etaNote = state.renderQueue.activeEta ? ` · sisa ~${state.renderQueue.activeEta}` : '';
+      frameBtn.innerHTML = pct > 0
+        ? `<span>⏳</span> <span>Merender ${pct}%${etaNote}</span>`
+        : `<span>⏳</span> <span>Menyiapkan Render...</span>`;
+    } else if (queuedIdx !== -1) {
+      frameBtn.disabled = true;
+      frameBtn.innerHTML = `<span>⏳</span> <span>Dalam Antrean #${queuedIdx + 1}</span>`;
+    } else if (state.isRendering) {
+      frameBtn.disabled = false;
+      frameBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg> <span>+ Antrean Render</span> <kbd class="kbd-hint kbd-hint-primary" aria-hidden="true">Ctrl+Enter</kbd>`;
+    } else {
+      frameBtn.disabled = false;
+      frameBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> <span>Render Video MP4</span> <kbd class="kbd-hint kbd-hint-primary" aria-hidden="true">Ctrl+Enter</kbd>`;
+    }
+  }
+
+  function renderFrameRenderQueueCard() {
+    const card = $('frameRenderQueueCard');
+    const titleEl = $('frameRenderQueueTitle');
+    const listEl = $('frameRenderQueueList');
+    const clearBtn = $('btnFrameClearRenderQueue');
+    if (!card || !listEl) return;
+
+    const activeJob = state.renderQueue?.activeJob || null;
+    const queue = state.renderQueue?.queue || [];
+    if (!activeJob && queue.length === 0) {
+      card.style.display = 'none';
+      listEl.replaceChildren();
+      return;
+    }
+
+    card.style.display = 'flex';
+    if (titleEl) {
+      titleEl.textContent = queue.length > 0
+        ? `Antrean Render (${queue.length} menunggu)`
+        : 'Sedang Merender';
+    }
+    if (clearBtn) {
+      clearBtn.style.display = queue.length > 0 ? 'inline-flex' : 'none';
+    }
+
+    listEl.replaceChildren();
+    if (activeJob) {
+      const row = document.createElement('div');
+      row.className = 'frame-rq-item is-active';
+      const pct = Number(state.renderQueue.activePercent || 0);
+      row.innerHTML = `
+        <div class="frame-rq-item-main">
+          <span class="frame-rq-badge">${pct > 0 ? `${pct}%` : 'RUN'}</span>
+          <span class="frame-rq-name" title="${escapeHtml(activeJob.productName)}">${escapeHtml(activeJob.productName)}</span>
+        </div>
+      `;
+      listEl.appendChild(row);
+    }
+
+    queue.forEach((job, idx) => {
+      const row = document.createElement('div');
+      row.className = 'frame-rq-item';
+      row.innerHTML = `
+        <div class="frame-rq-item-main">
+          <span class="frame-rq-badge">#${idx + 1}</span>
+          <span class="frame-rq-name" title="${escapeHtml(job.productName)}">${escapeHtml(job.productName)}</span>
+        </div>
+        <button type="button" class="frame-rq-del" data-rmjob="${escapeHtml(job.jobId)}" title="Hapus dari antrean" aria-label="Hapus ${escapeHtml(job.productName)} dari antrean">&times;</button>
+      `;
+      listEl.appendChild(row);
+    });
+  }
+
+  function renderFrameQuickSwitchBar() {
+    const bar = $('frameQuickSwitchBar');
+    if (!bar) return;
+    const recent = (state.frameProjects || []).slice(-4).reverse();
+    if (recent.length < 2) {
+      bar.style.display = 'none';
+      bar.replaceChildren();
+      return;
+    }
+
+    const activeJob = state.renderQueue?.activeJob || null;
+    const queue = state.renderQueue?.queue || [];
+    bar.style.display = 'flex';
+    bar.replaceChildren();
+
+    recent.forEach(p => {
+      const isAct = p.id === state.activeFrameProjectId;
+      const isRen = Boolean(state.isRendering && activeJob && activeJob.productId === p.id);
+      const qIdx = queue.findIndex(q => q.productId === p.id);
+      const isReady = Boolean(p.hasVideo || p.videoSource);
+
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `frame-quick-chip${isAct ? ' active' : ''}`;
+      chip.dataset.fpid = p.id;
+      chip.setAttribute('role', 'tab');
+      chip.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      chip.title = `${p.name || p.id}${isRen ? ' (Sedang dirender)' : (qIdx !== -1 ? ` (Antrean #${qIdx + 1})` : '')}`;
+
+      const dotCls = isRen ? 'is-rendering' : (qIdx !== -1 ? 'is-queued' : (isReady ? 'is-ready' : ''));
+      const tagTxt = isRen
+        ? `${Number(state.renderQueue.activePercent || 0)}%`
+        : (qIdx !== -1 ? `#${qIdx + 1}` : '');
+      chip.innerHTML = `
+        <span class="fqc-dot ${dotCls}" aria-hidden="true"></span>
+        <span class="fqc-name">${escapeHtml(p.name || p.id)}</span>
+        ${tagTxt ? `<span class="fqc-tag">${escapeHtml(tagTxt)}</span>` : ''}
+      `;
+      bar.appendChild(chip);
+    });
   }
 
   async function selectFrameProjectById(id) {
@@ -10649,6 +10856,8 @@
       }
       populateFrameFormFromState();
       setFrameSaveStatus('saved', 'Tersimpan otomatis');
+      renderFrameQuickSwitchBar();
+      syncFrameRenderButtonUI();
     } catch (err) {
       showToast({ type: 'error', title: 'Gagal Memuat Proyek Bingkai', message: err.message });
     }
@@ -10696,6 +10905,31 @@
       return style ? { style, savedAt: parsed.savedAt || '' } : null;
     } catch (_) {
       return null;
+    }
+  }
+
+  function inheritBgFromPreviousVariant(targetVariant, prevVariant) {
+    if (!targetVariant || !prevVariant) return;
+    const availableBgs = [
+      ...(state.frameAssets?.images || []),
+      ...(state.frameAssets?.videos || []),
+    ];
+    if (prevVariant.bgMode === 'custom_image' || prevVariant.bgMode === 'custom_video') {
+      const hasSrc = Boolean(prevVariant.bgCustomSrc) &&
+        (availableBgs.length === 0 || availableBgs.some(b => b.name === prevVariant.bgCustomSrc));
+      if (hasSrc) {
+        targetVariant.bgMode = prevVariant.bgMode;
+        targetVariant.bgCustomSrc = prevVariant.bgCustomSrc;
+        if (prevVariant.bgPreset) targetVariant.bgPreset = prevVariant.bgPreset;
+        if (prevVariant.bgDimOpacity !== undefined) targetVariant.bgDimOpacity = prevVariant.bgDimOpacity;
+      }
+      return;
+    }
+    if (prevVariant.bgMode === 'blur_video' || prevVariant.bgMode === 'preset') {
+      targetVariant.bgMode = prevVariant.bgMode;
+      if (prevVariant.bgPreset) targetVariant.bgPreset = prevVariant.bgPreset;
+      targetVariant.bgCustomSrc = prevVariant.bgCustomSrc || '';
+      if (prevVariant.bgDimOpacity !== undefined) targetVariant.bgDimOpacity = prevVariant.bgDimOpacity;
     }
   }
 
@@ -11409,10 +11643,6 @@
     const presetKey = v.bgPreset || 'satin_blush';
     const presetInfo = FRAME_PRESET_META[presetKey] || FRAME_PRESET_META.satin_blush;
 
-    // Reset preset classes on stage
-    Object.values(FRAME_PRESET_META).forEach(m => stage.classList.remove(m.cls));
-    stage.classList.add(presetInfo.cls);
-
     const bgImg = $('frameLiveBgImg');
     const bgVid = $('frameLiveBgVideo');
     const mainVid = $('frameLiveVideo');
@@ -11420,27 +11650,41 @@
 
     const mainVidUrl = v.videoSrc ? `/public/${encodePublicPath(v.videoSrc)}` : '';
 
-    // Background layer
+    // Background layer — tampilkan tepat 1 layer (jangan tumpuk preset di belakang foto/video)
+    const useCustomImg = Boolean(v.bgMode === 'custom_image' && v.bgCustomSrc && bgImg);
+    const useCustomVid = Boolean(v.bgMode === 'custom_video' && v.bgCustomSrc && bgVid);
+    const useBlurVid = Boolean(v.bgMode === 'blur_video' && mainVidUrl && bgVid);
+    const hasMediaBg = useCustomImg || useCustomVid || useBlurVid;
+
+    Object.values(FRAME_PRESET_META).forEach(m => stage.classList.remove(m.cls));
+    if (hasMediaBg) {
+      stage.style.background = '#0d0e11';
+    } else {
+      stage.style.background = '';
+      stage.classList.add(presetInfo.cls);
+    }
+
     if (bgImg) bgImg.style.display = 'none';
     if (bgVid) {
       bgVid.style.display = 'none';
       bgVid.classList.remove('is-blurred');
+      if (!useCustomVid && !useBlurVid) bgVid.pause();
     }
 
-    if (v.bgMode === 'custom_image' && v.bgCustomSrc && bgImg) {
+    if (useCustomImg) {
       const targetUrl = `/public/${encodePublicPath(v.bgCustomSrc)}`;
       if (bgImg.getAttribute('src') !== targetUrl) {
         bgImg.src = targetUrl;
       }
       bgImg.style.display = 'block';
-    } else if (v.bgMode === 'custom_video' && v.bgCustomSrc && bgVid) {
+    } else if (useCustomVid) {
       const targetUrl = `/public/${encodePublicPath(v.bgCustomSrc)}`;
       if (bgVid.getAttribute('src') !== targetUrl) {
         bgVid.src = targetUrl;
         bgVid.play().catch(() => { });
       }
       bgVid.style.display = 'block';
-    } else if (v.bgMode === 'blur_video' && mainVidUrl && bgVid) {
+    } else if (useBlurVid) {
       if (bgVid.getAttribute('src') !== mainVidUrl) {
         bgVid.src = mainVidUrl;
         bgVid.play().catch(() => { });
@@ -11873,7 +12117,9 @@
           },
         },
       };
+      const prevV = state.currentFrameProject?.variants?.v1;
       applyDefaultStyleToVariant(newProj.variants.v1);
+      inheritBgFromPreviousVariant(newProj.variants.v1, prevV);
       await fetch(`/api/frame-projects/${encodeURIComponent(slug)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -12324,6 +12570,465 @@
       } catch (_) { }
     });
 
+    // =========================================================================
+    // AI GENERATOR (OPENROUTER ONLY — KHUSUS VIDEO BINGKAI)
+    // =========================================================================
+    let frameAiConfigState = {
+      loaded: false,
+      hasApiKey: false,
+      apiKeyMasked: '',
+      model: 'meta/muse-ember-1.1:free',
+    };
+    let latestFrameAiResult = null;
+    let latestFrameAiProjectId = null;
+    let selectedFrameAiHookIndex = 0;
+
+    function closeFrameAiModal() {
+      if ($('modalFrameAiGenerator')) $('modalFrameAiGenerator').style.display = 'none';
+    }
+
+    function setFrameAiStatus(type, message) {
+      const box = $('frameAiStatusBox');
+      if (!box) return;
+      if (!message) {
+        box.style.display = 'none';
+        box.textContent = '';
+        box.className = 'frame-ai-status';
+        return;
+      }
+      box.style.display = 'block';
+      box.className = `frame-ai-status${type === 'error' ? ' is-error' : type === 'loading' ? ' is-loading' : ''}`;
+      box.textContent = message;
+    }
+
+    function renderFrameAiConfigUi() {
+      const badge = $('frameAiKeyBadge');
+      const keyInp = $('inputFrameAiApiKey');
+      const modelInp = $('inputFrameAiModel');
+      const metaEl = $('frameAiActiveModelMeta');
+      const clearBtn = $('btnFrameAiClearKey');
+      const drawer = $('frameAiConfigDrawer');
+
+      if (badge) {
+        badge.textContent = frameAiConfigState.hasApiKey
+          ? `Key aktif (${frameAiConfigState.apiKeyMasked || 'tersimpan'})`
+          : 'Belum diatur';
+        badge.className = `frame-batch-pill ${frameAiConfigState.hasApiKey ? 'ok' : 'warn'}`;
+      }
+      if (keyInp) {
+        keyInp.value = '';
+        keyInp.placeholder = frameAiConfigState.hasApiKey
+          ? `Tersimpan (${frameAiConfigState.apiKeyMasked}) - kosongkan jika tidak diubah`
+          : 'sk-or-v1-... (tersimpan lokal di config.json)';
+      }
+      if (modelInp) modelInp.value = frameAiConfigState.model || 'meta/muse-ember-1.1:free';
+      if (metaEl) metaEl.textContent = `OpenRouter · ${frameAiConfigState.model || 'meta/muse-ember-1.1:free'}`;
+      if (clearBtn) clearBtn.style.display = frameAiConfigState.hasApiKey ? 'inline-flex' : 'none';
+      if (drawer && !frameAiConfigState.hasApiKey) drawer.open = true;
+    }
+
+    async function loadFrameAiConfig(force = false) {
+      if (frameAiConfigState.loaded && !force) {
+        renderFrameAiConfigUi();
+        return frameAiConfigState;
+      }
+      try {
+        const res = await fetch('/api/ai/config');
+        if (res.ok) {
+          const data = await res.json();
+          frameAiConfigState = {
+            loaded: true,
+            hasApiKey: Boolean(data.hasApiKey),
+            apiKeyMasked: data.apiKeyMasked || '',
+            model: data.model || 'meta/muse-ember-1.1:free',
+          };
+        }
+      } catch (_) { }
+      renderFrameAiConfigUi();
+      return frameAiConfigState;
+    }
+
+    function applyFrameAiHook(hookText, index = 0, silent = false) {
+      if (!hookText) return;
+      selectedFrameAiHookIndex = index;
+      if ($('inputFrameHookText')) {
+        $('inputFrameHookText').value = hookText;
+      }
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+      $('frameAiHooksList')?.querySelectorAll('.frame-ai-hook-card').forEach((card, i) => {
+        card.classList.toggle('active', i === index);
+      });
+      if (!silent) {
+        showToast({ type: 'success', title: `Hook ${index + 1} Diterapkan`, message: 'Pratinjau Video Bingkai langsung diperbarui.' });
+      }
+    }
+
+    function applyFrameAiStudio(studio, silent = false) {
+      if (!studio) return;
+      let applied = [];
+      if (studio.hookFont) {
+        if ($('selectFrameHookFont')) $('selectFrameHookFont').value = studio.hookFont;
+        syncFrameHookStyleChips(studio.hookFont);
+        applied.push(studio.hookFontLabel || studio.hookFont);
+      }
+      if (studio.bgPreset) {
+        const presetBtn = $('frameBgModeSeg')?.querySelector('button[data-bgmode="preset"]');
+        if (presetBtn) {
+          $('frameBgModeSeg').querySelectorAll('button[data-bgmode]').forEach(b => b.classList.toggle('active', b === presetBtn));
+        }
+        if ($('frameBgPresetGrid')) {
+          $('frameBgPresetGrid').style.display = 'grid';
+          $('frameBgPresetGrid').querySelectorAll('.frame-bg-card').forEach(c => {
+            c.classList.toggle('active', c.dataset.preset === studio.bgPreset);
+          });
+        }
+        if ($('frameCustomBgBox')) $('frameCustomBgBox').style.display = 'none';
+        const info = FRAME_PRESET_META[studio.bgPreset] || FRAME_PRESET_META.satin_blush;
+        if (!frameCustomHookColorActive && $('inputFrameHookColor')) $('inputFrameHookColor').value = info.hookColor;
+        if (!frameCustomBottomWmColorActive && $('inputFrameBottomWmColor')) $('inputFrameBottomWmColor').value = info.wmColor;
+        applied.push(studio.backgroundLabel || studio.bgPreset);
+      }
+      if (applied.length) {
+        syncFormToFrameVariant();
+        renderFrameLiveStage();
+        triggerFrameAutoSave({ immediate: true });
+        if (!silent) {
+          showToast({ type: 'success', title: 'Gaya Studio Diterapkan', message: applied.join(' · ') });
+        }
+      }
+    }
+
+    function applyFrameAiCaption(silent = false) {
+      const captionVal = ($('frameAiCaptionPreview')?.value || '').trim();
+      if (!captionVal) return;
+      if ($('inputFrameCaption')) {
+        $('inputFrameCaption').value = captionVal;
+      }
+      syncFormToFrameVariant();
+      triggerFrameAutoSave();
+      if (!silent) {
+        showToast({ type: 'success', title: 'Caption Diterapkan', message: 'Caption masuk ke tab Link & Caption.' });
+      }
+    }
+
+    function renderFrameAiResult(data) {
+      const area = $('frameAiResultArea');
+      const applyAllBtn = $('btnFrameAiApplyAll');
+      if (!area) return;
+      if (!data || !data.parsed) {
+        area.style.display = 'none';
+        if (applyAllBtn) applyAllBtn.style.display = 'none';
+        return;
+      }
+
+      const { parsed, collageDataUrl, usedVision, rawText } = data;
+      area.style.display = 'flex';
+
+      const thumb = $('frameAiCollageThumb');
+      if (thumb) {
+        if (collageDataUrl) {
+          thumb.src = collageDataUrl;
+          thumb.style.display = 'block';
+        } else {
+          thumb.style.display = 'none';
+        }
+      }
+
+      const modeBadge = $('frameAiModeBadge');
+      if (modeBadge) {
+        modeBadge.textContent = usedVision ? 'Vision + Teks' : 'Mode Teks';
+        modeBadge.className = `frame-batch-pill ${usedVision ? 'ok' : 'warn'}`;
+      }
+      if ($('frameAiObsText')) {
+        $('frameAiObsText').textContent = parsed.observation || (parsed.unclear
+          ? 'AI menilai video/gambar kurang jelas. Isi kolom info tambahan di atas lalu generate ulang.'
+          : 'Analisis selesai.');
+      }
+
+      const hooksList = $('frameAiHooksList');
+      if (hooksList) {
+        hooksList.innerHTML = '';
+        selectedFrameAiHookIndex = 0;
+        if (!parsed.hooks || !parsed.hooks.length) {
+          hooksList.innerHTML = '<div class="form-hint" style="margin: 0;">Tidak ada hook terstruktur yang terbaca. Cek respons mentah di bawah atau coba generate ulang.</div>';
+        } else {
+          parsed.hooks.forEach((h, idx) => {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = `frame-ai-hook-card${idx === 0 ? ' active' : ''}`;
+            card.innerHTML = `
+              <div style="min-width: 0; flex: 1;">
+                <div class="frame-ai-hook-meta">Hook ${h.index} · ${escapeHtml(h.angle || '')}</div>
+                <div class="frame-ai-hook-text">${escapeHtml(h.text)}</div>
+              </div>
+              <span class="frame-batch-pill">Pakai</span>
+            `;
+            card.addEventListener('click', () => applyFrameAiHook(h.text, idx));
+            hooksList.appendChild(card);
+          });
+        }
+      }
+
+      const studioBox = $('frameAiStudioBox');
+      const hasStudio = Boolean(parsed.studio && (parsed.studio.bgPreset || parsed.studio.hookFont || parsed.studio.backgroundLabel || parsed.studio.hookFontLabel));
+      if (studioBox) {
+        studioBox.style.display = hasStudio ? 'flex' : 'none';
+        if (hasStudio) {
+          const parts = [];
+          if (parsed.studio.backgroundLabel) parts.push(`BG: ${parsed.studio.backgroundLabel}`);
+          if (parsed.studio.hookFontLabel) parts.push(`Gaya: ${parsed.studio.hookFontLabel}`);
+          if ($('frameAiStudioSummary')) $('frameAiStudioSummary').textContent = parts.join('  |  ');
+          if ($('frameAiStudioReason')) $('frameAiStudioReason').textContent = parsed.studio.backgroundReason || '';
+        }
+      }
+
+      if ($('frameAiCaptionPreview')) {
+        $('frameAiCaptionPreview').value = parsed.caption || '';
+      }
+      if ($('frameAiRawPreview')) {
+        $('frameAiRawPreview').textContent = rawText || '';
+      }
+      if (applyAllBtn) {
+        applyAllBtn.style.display = (parsed.hooks?.length || parsed.caption) ? 'inline-flex' : 'none';
+      }
+    }
+
+    async function runFrameAiGenerate() {
+      const btn = $('btnFrameAiRun');
+      const origHtml = btn?.innerHTML || '';
+      syncFormToFrameVariant();
+
+      const videoSrc = $('selectFrameVideo')?.value || state.currentFrameProject?.variants?.v1?.videoSrc || '';
+      const productName = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || '').trim();
+      const category = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || '').trim();
+      const spillId = (state.currentFrameProject?.spillId || '').trim();
+      const extraNotes = ($('inputFrameAiExtraNotes')?.value || '').trim();
+      const useVision = Boolean($('chkFrameAiUseVision')?.checked);
+
+      if (!videoSrc && !productName && !extraNotes) {
+        setFrameAiStatus('error', 'Unggah video atau isi Nama Produk terlebih dahulu agar AI tahu produknya.');
+        return;
+      }
+
+      const inlineKey = ($('inputFrameAiApiKey')?.value || '').trim();
+      const uiModel = ($('inputFrameAiModel')?.value || '').trim();
+
+      if (!frameAiConfigState.hasApiKey && !inlineKey) {
+        if ($('frameAiConfigDrawer')) $('frameAiConfigDrawer').open = true;
+        setFrameAiStatus('error', 'Masukkan OpenRouter API Key di Pengaturan OpenRouter di atas, lalu klik Simpan.');
+        $('inputFrameAiApiKey')?.focus();
+        return;
+      }
+
+      if (inlineKey || (uiModel && uiModel !== frameAiConfigState.model)) {
+        await saveFrameAiConfig(true);
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>Menganalisis...</span>';
+      }
+      setFrameAiStatus('loading', useVision && videoSrc
+        ? `Membuat kolase 4 frame & menghubungi OpenRouter (${frameAiConfigState.model})...`
+        : `Menghubungi OpenRouter (${frameAiConfigState.model})...`);
+
+      try {
+        const res = await fetch('/api/frame/ai-generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            videoSrc,
+            productName,
+            category,
+            spillId,
+            extraNotes,
+            useVision,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          if (data.code === 'MISSING_API_KEY' && $('frameAiConfigDrawer')) {
+            $('frameAiConfigDrawer').open = true;
+          }
+          throw new Error(data.error || 'Gagal generate hook & caption dari OpenRouter.');
+        }
+
+        latestFrameAiResult = data;
+        latestFrameAiProjectId = state.activeFrameProjectId;
+        setFrameAiStatus('', '');
+        renderFrameAiResult(data);
+
+        // Sekali generate langsung isi Hook 1 dan Caption ke proyek Video Bingkai
+        const firstHook = data.parsed?.hooks?.[0]?.text || '';
+        const genCaption = (data.parsed?.caption || '').trim();
+        let autoFilled = [];
+        if (firstHook) {
+          applyFrameAiHook(firstHook, 0, true);
+          autoFilled.push('Hook 1');
+        }
+        if (genCaption) {
+          applyFrameAiCaption(true);
+          autoFilled.push('Caption');
+        }
+
+        if (btn) btn.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg><span>Generate Ulang</span>';
+        showToast({
+          type: 'success',
+          title: autoFilled.length ? `${autoFilled.join(' & ')} Terisi Otomatis` : 'Generate Selesai',
+          message: autoFilled.length
+            ? `${data.parsed?.hooks?.length || 0} opsi hook siap dipilih. Klik opsi lain jika ingin ganti.`
+            : 'Cek hasil pada jendela AI.',
+        });
+      } catch (err) {
+        setFrameAiStatus('error', err.message || 'Gagal menghubungi OpenRouter.');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          if (!latestFrameAiResult) btn.innerHTML = origHtml;
+        }
+      }
+    }
+
+    async function saveFrameAiConfig(silent = false) {
+      const apiKey = ($('inputFrameAiApiKey')?.value || '').trim();
+      const model = ($('inputFrameAiModel')?.value || '').trim() || 'meta/muse-ember-1.1:free';
+
+      try {
+        const res = await fetch('/api/ai/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ apiKey, model }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Gagal menyimpan pengaturan OpenRouter.');
+        frameAiConfigState = {
+          loaded: true,
+          hasApiKey: Boolean(data.hasApiKey),
+          apiKeyMasked: data.apiKeyMasked || '',
+          model: data.model,
+        };
+        renderFrameAiConfigUi();
+        if ($('frameAiConfigDrawer') && frameAiConfigState.hasApiKey) {
+          $('frameAiConfigDrawer').open = false;
+        }
+        setFrameAiStatus('', '');
+        if (!silent) {
+          showToast({ type: 'success', title: 'Pengaturan OpenRouter Tersimpan', message: `Model aktif: ${data.model}` });
+        }
+      } catch (err) {
+        setFrameAiStatus('error', err.message);
+      }
+    }
+
+    async function openFrameAiGeneratorModal() {
+      const modal = $('modalFrameAiGenerator');
+      if (!modal) return;
+      modal.style.display = 'flex';
+      await loadFrameAiConfig(true);
+
+      // Reset hasil lama jika pindah proyek
+      if (latestFrameAiProjectId !== state.activeFrameProjectId) {
+        latestFrameAiResult = null;
+        renderFrameAiResult(null);
+        setFrameAiStatus('', '');
+      } else if (latestFrameAiResult) {
+        renderFrameAiResult(latestFrameAiResult);
+      }
+
+      // 1-klik otomatis generate jika API key sudah tersimpan dan proyek ini belum digenerate
+      if (frameAiConfigState.hasApiKey && !latestFrameAiResult) {
+        const videoSrc = $('selectFrameVideo')?.value || state.currentFrameProject?.variants?.v1?.videoSrc || '';
+        const productName = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || '').trim();
+        if (videoSrc || productName) {
+          runFrameAiGenerate();
+        }
+      }
+    }
+
+    $('btnFrameAiGenerate')?.addEventListener('click', openFrameAiGeneratorModal);
+    $('btnFrameAiGenerateFromCaption')?.addEventListener('click', openFrameAiGeneratorModal);
+    $('btnCloseFrameAiModal')?.addEventListener('click', closeFrameAiModal);
+    $('btnCloseFrameAiModal2')?.addEventListener('click', closeFrameAiModal);
+    $('modalFrameAiGenerator')?.addEventListener('click', e => {
+      if (e.target === $('modalFrameAiGenerator')) closeFrameAiModal();
+    });
+
+    $('btnFrameAiSaveConfig')?.addEventListener('click', () => saveFrameAiConfig(false));
+    $('btnFrameAiClearKey')?.addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/ai/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clearApiKey: true }),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          frameAiConfigState.hasApiKey = Boolean(data.hasApiKey);
+          frameAiConfigState.apiKeyMasked = data.apiKeyMasked || '';
+          renderFrameAiConfigUi();
+          showToast({ type: 'info', title: 'API Key Dihapus', message: 'API Key OpenRouter telah dihapus dari config.json.' });
+        }
+      } catch (_) { }
+    });
+
+    $('btnFrameAiRun')?.addEventListener('click', runFrameAiGenerate);
+    $('btnFrameAiApplyStudio')?.addEventListener('click', () => {
+      if (latestFrameAiResult?.parsed?.studio) {
+        applyFrameAiStudio(latestFrameAiResult.parsed.studio);
+      }
+    });
+    $('btnFrameAiApplyCaption')?.addEventListener('click', () => applyFrameAiCaption(false));
+    $('btnFrameAiApplyAll')?.addEventListener('click', () => {
+      const parsed = latestFrameAiResult?.parsed;
+      if (!parsed) return;
+      const pickedHook = parsed.hooks?.[selectedFrameAiHookIndex] || parsed.hooks?.[0];
+      if (pickedHook?.text) applyFrameAiHook(pickedHook.text, selectedFrameAiHookIndex, true);
+      if (parsed.studio) applyFrameAiStudio(parsed.studio, true);
+      applyFrameAiCaption(true);
+      closeFrameAiModal();
+      showToast({
+        type: 'success',
+        title: 'Semua Diterapkan',
+        message: 'Hook, gaya studio, dan caption sudah masuk ke proyek Video Bingkai.',
+      });
+    });
+
+    $('btnFrameAiFallbackGemini')?.addEventListener('click', async () => {
+      closeFrameAiModal();
+      const modal = $('modalFrameGeminiHelper');
+      if (!modal) return;
+      modal.style.display = 'flex';
+      syncFormToFrameVariant();
+      const videoSrc = $('selectFrameVideo')?.value || state.currentFrameProject?.variants?.v1?.videoSrc || '';
+      const productName = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || '').trim();
+      const category = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || '').trim();
+      const spillId = (state.currentFrameProject?.spillId || '').trim();
+      try {
+        const res = await fetch('/api/frame/gemini-kit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoSrc, productName, category, spillId }),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          latestGeminiCollageDataUrl = data.imageDataUrl || '';
+          if ($('geminiCollageImg') && $('geminiCollageEmpty')) {
+            if (data.imageDataUrl) {
+              $('geminiCollageImg').src = data.imageDataUrl;
+              $('geminiCollageImg').style.display = 'block';
+              $('geminiCollageEmpty').style.display = 'none';
+            } else {
+              $('geminiCollageImg').style.display = 'none';
+              $('geminiCollageEmpty').style.display = 'block';
+            }
+          }
+          if ($('geminiPromptPreview')) $('geminiPromptPreview').value = data.promptText || '';
+        }
+      } catch (_) { }
+    });
+
     function adjustFrameHookSize(delta) {
       const inp = $('inputFrameHookSize');
       if (!inp) return;
@@ -12763,10 +13468,14 @@
     });
 
     $('btnFrameStartRender')?.addEventListener('click', async () => {
-      if (state.isRendering) return;
       syncFormToFrameVariant();
       if (!state.currentFrameProject || !state.activeFrameProjectId) {
         showToast({ type: 'warn', title: 'Pilih Proyek', message: 'Buat atau pilih proyek terlebih dahulu.' });
+        return;
+      }
+      const activeJob = state.renderQueue?.activeJob || null;
+      const queuedIdx = (state.renderQueue?.queue || []).findIndex(q => q.productId === state.activeFrameProjectId);
+      if ((state.isRendering && activeJob && activeJob.productId === state.activeFrameProjectId) || queuedIdx !== -1) {
         return;
       }
       const fv1 = state.currentFrameProject.variants?.v1 || {};
@@ -12786,7 +13495,7 @@
           title: 'Data Publish Belum Lengkap',
           message: `Kolom berikut belum terisi: <strong>${missingPublish.map(m => m.label).join(', ')}</strong>.`,
           subtext: 'Data ini digunakan untuk sinkronisasi ke katalog Spillbyna & affiliate-list-video. Tetap lanjutkan render sekarang?',
-          confirmText: 'Tetap Render',
+          confirmText: state.isRendering ? 'Tetap Masukkan Antrean' : 'Tetap Render',
           cancelText: 'Lengkapi Dulu',
           isDanger: false,
         });
@@ -12806,26 +13515,29 @@
       await saveCurrentFrameProjectNow({ silent: true });
 
       const frameStartBtn = $('btnFrameStartRender');
-      const frameCancelBtn = $('btnFrameCancelInline');
       const customOutputName = (state.currentFrameProject.name || 'Video Bingkai').trim();
       const useGpu = Boolean(el.chkGpuRender?.checked);
+      const wasBusy = Boolean(state.isRendering);
 
       try {
-        if (el.btnStartRender) el.btnStartRender.disabled = true;
-        if (el.btnCancelRender) el.btnCancelRender.style.display = 'inline-flex';
         if (frameStartBtn) {
           frameStartBtn.disabled = true;
-          frameStartBtn.innerHTML = `<span>⏳</span> <span>Menyiapkan Render...</span>`;
+          frameStartBtn.innerHTML = wasBusy
+            ? `<span>⏳</span> <span>Menambahkan ke Antrean...</span>`
+            : `<span>⏳</span> <span>Menyiapkan Render...</span>`;
         }
-        if (frameCancelBtn) frameCancelBtn.style.display = 'inline-flex';
-        if ($('frameResultCard')) $('frameResultCard').style.display = 'none';
-        if (el.renderStatusPill) {
-          el.renderStatusPill.textContent = 'Merender';
-          el.renderStatusPill.className = 'pill amber';
-        }
-        if (el.headerProgressStrip) {
-          el.headerProgressStrip.style.display = 'block';
-          if (el.headerProgressFill) el.headerProgressFill.style.width = '4%';
+        if (!wasBusy) {
+          if (el.btnStartRender) el.btnStartRender.disabled = true;
+          if (el.btnCancelRender) el.btnCancelRender.style.display = 'inline-flex';
+          if ($('frameResultCard')) $('frameResultCard').style.display = 'none';
+          if (el.renderStatusPill) {
+            el.renderStatusPill.textContent = 'Merender';
+            el.renderStatusPill.className = 'pill amber';
+          }
+          if (el.headerProgressStrip) {
+            el.headerProgressStrip.style.display = 'block';
+            if (el.headerProgressFill) el.headerProgressFill.style.width = '4%';
+          }
         }
 
         const res = await fetch('/api/render', {
@@ -12844,21 +13556,257 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Gagal memulai render');
+
+        if (data.activeJob !== undefined) state.renderQueue.activeJob = data.activeJob;
+        if (Array.isArray(data.queue)) state.renderQueue.queue = data.queue;
+        if (typeof data.isRendering === 'boolean') state.isRendering = data.isRendering;
+        syncFrameRenderButtonUI();
+        renderFrameRenderQueueCard();
+        renderFrameQuickSwitchBar();
+
+        if (data.queued) {
+          showToast({
+            type: 'success',
+            title: `Masuk Antrean #${data.position || state.renderQueue.queue.length}`,
+            message: `"${customOutputName}" akan dirender otomatis setelah antrean sebelumnya selesai.`,
+          });
+        }
       } catch (err) {
         showToast({ type: 'error', title: 'Gagal Render', message: err.message });
-        if (el.btnStartRender) el.btnStartRender.disabled = false;
-        if (el.btnCancelRender) el.btnCancelRender.style.display = 'none';
-        if (frameStartBtn) {
-          frameStartBtn.disabled = false;
-          frameStartBtn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg> <span>Render Video MP4</span>`;
+        if (!wasBusy) {
+          if (el.btnStartRender) el.btnStartRender.disabled = false;
+          if (el.btnCancelRender) el.btnCancelRender.style.display = 'none';
+          if (el.renderStatusPill) {
+            el.renderStatusPill.textContent = 'Gagal';
+            el.renderStatusPill.className = 'pill rose';
+          }
+          if (el.headerProgressStrip) el.headerProgressStrip.style.display = 'none';
         }
-        if (frameCancelBtn) frameCancelBtn.style.display = 'none';
-        if (el.renderStatusPill) {
-          el.renderStatusPill.textContent = 'Gagal';
-          el.renderStatusPill.className = 'pill rose';
-        }
-        if (el.headerProgressStrip) el.headerProgressStrip.style.display = 'none';
+        syncFrameRenderButtonUI();
       }
+    });
+
+    $('frameQuickSwitchBar')?.addEventListener('click', e => {
+      const chip = e.target.closest('.frame-quick-chip[data-fpid]');
+      if (!chip) return;
+      const targetId = chip.dataset.fpid;
+      if (targetId && targetId !== state.activeFrameProjectId) {
+        selectFrameProjectById(targetId);
+      }
+    });
+
+    $('frameRenderQueueList')?.addEventListener('click', async e => {
+      const btn = e.target.closest('.frame-rq-del[data-rmjob]');
+      if (!btn) return;
+      const jobId = btn.dataset.rmjob;
+      if (!jobId) return;
+      try {
+        const res = await fetch('/api/render-queue/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobId }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal menghapus antrean');
+        state.renderQueue.activeJob = data.activeJob || null;
+        state.renderQueue.queue = Array.isArray(data.queue) ? data.queue : [];
+        syncFrameRenderButtonUI();
+        renderFrameRenderQueueCard();
+        renderFrameQuickSwitchBar();
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal Hapus Antrean', message: err.message });
+      }
+    });
+
+    $('btnFrameClearRenderQueue')?.addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/render-queue/clear', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal mengosongkan antrean');
+        state.renderQueue.queue = [];
+        syncFrameRenderButtonUI();
+        renderFrameRenderQueueCard();
+        renderFrameQuickSwitchBar();
+        showToast({ type: 'info', title: 'Antrean Dikosongkan', message: `${data.cleared || 0} video menunggu dihapus dari antrean.` });
+      } catch (err) {
+        showToast({ type: 'error', title: 'Gagal', message: err.message });
+      }
+    });
+
+    // Modal Render Batch Video Bingkai
+    let frameBatchFilter = 'ready';
+    const frameBatchSelected = new Set();
+
+    function updateFrameBatchConfirmBtn() {
+      const count = frameBatchSelected.size;
+      const lbl = $('lblFrameBatchSelected');
+      const btn = $('btnConfirmFrameBatchRender');
+      if (lbl) lbl.textContent = `${count} video dipilih`;
+      if (btn) {
+        btn.disabled = count === 0;
+        btn.textContent = count > 0 ? `Masukkan ${count} Video ke Antrean` : 'Masukkan ke Antrean Render';
+      }
+    }
+
+    function renderFrameBatchList() {
+      const listEl = $('frameBatchList');
+      if (!listEl) return;
+      const activeJob = state.renderQueue?.activeJob || null;
+      const queue = state.renderQueue?.queue || [];
+      const projects = [...(state.frameProjects || [])].reverse();
+      const filtered = frameBatchFilter === 'ready'
+        ? projects.filter(p => Boolean(p.hasVideo || p.videoSource))
+        : projects;
+
+      listEl.replaceChildren();
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="form-hint" style="padding: 18px; text-align: center;">Belum ada proyek yang siap dirender.</div>`;
+        updateFrameBatchConfirmBtn();
+        return;
+      }
+
+      filtered.forEach(p => {
+        const hasVid = Boolean(p.hasVideo || p.videoSource);
+        const isRen = Boolean(state.isRendering && activeJob && activeJob.productId === p.id);
+        const qIdx = queue.findIndex(q => q.productId === p.id);
+        const isBusy = isRen || qIdx !== -1;
+        const canCheck = hasVid && !isBusy;
+        if (!canCheck) frameBatchSelected.delete(p.id);
+
+        const publishComplete = Boolean(p.hasCategory && p.hasCaption && p.hasImageUrl);
+        const missingParts = [];
+        if (!p.hasCategory) missingParts.push('Kategori');
+        if (!p.hasCaption) missingParts.push('Caption');
+        if (!p.hasImageUrl) missingParts.push('Foto');
+
+        const row = document.createElement('label');
+        row.className = `frame-batch-row${canCheck ? '' : ' is-disabled'}`;
+        row.innerHTML = `
+          <div class="frame-batch-left">
+            <input type="checkbox" data-batchid="${escapeHtml(p.id)}" ${frameBatchSelected.has(p.id) ? 'checked' : ''} ${canCheck ? '' : 'disabled'}>
+            <span class="frame-batch-name" title="${escapeHtml(p.name || p.id)}">${escapeHtml(p.name || p.id)}</span>
+          </div>
+          <div class="frame-batch-badges">
+            ${isRen ? '<span class="frame-batch-pill busy">Merender</span>' : (qIdx !== -1 ? `<span class="frame-batch-pill busy">Antre #${qIdx + 1}</span>` : '')}
+            <span class="frame-batch-pill ${hasVid ? 'ok' : 'warn'}">${hasVid ? 'Video ✓' : 'Tanpa Video'}</span>
+            <span class="frame-batch-pill ${p.hasHook ? 'ok' : 'warn'}">${p.hasHook ? 'Hook ✓' : 'Hook Kosong'}</span>
+            <span class="frame-batch-pill ${publishComplete ? 'ok' : 'warn'}" title="${publishComplete ? 'Kategori, Caption, & Foto Produk lengkap' : `Belum diisi: ${missingParts.join(', ')}`}">${publishComplete ? 'Publish ✓' : `Kurang: ${missingParts.join('/')}`}</span>
+          </div>
+        `;
+        listEl.appendChild(row);
+      });
+      updateFrameBatchConfirmBtn();
+    }
+
+    function closeFrameBatchModal() {
+      const modal = $('modalFrameBatchRender');
+      if (modal) modal.style.display = 'none';
+    }
+
+    $('btnFrameBatchRender')?.addEventListener('click', async () => {
+      if (state.currentFrameProject && state.activeFrameProjectId) {
+        await saveCurrentFrameProjectNow({ silent: true });
+      }
+      await loadFrameProjectsList({ preserveActive: true });
+      frameBatchSelected.clear();
+      renderFrameBatchList();
+      const modal = $('modalFrameBatchRender');
+      if (modal) modal.style.display = 'flex';
+    });
+
+    $('btnCloseFrameBatchModal')?.addEventListener('click', closeFrameBatchModal);
+    $('btnCancelFrameBatchModal')?.addEventListener('click', closeFrameBatchModal);
+    $('modalFrameBatchRender')?.addEventListener('click', e => {
+      if (e.target === $('modalFrameBatchRender')) closeFrameBatchModal();
+    });
+
+    $('frameBatchFilterSeg')?.addEventListener('click', e => {
+      const btn = e.target.closest('button[data-bfilter]');
+      if (!btn) return;
+      frameBatchFilter = btn.dataset.bfilter || 'ready';
+      $('frameBatchFilterSeg').querySelectorAll('button[data-bfilter]').forEach(b => b.classList.toggle('active', b === btn));
+      renderFrameBatchList();
+    });
+
+    $('frameBatchList')?.addEventListener('change', e => {
+      const cb = e.target.closest('input[data-batchid]');
+      if (!cb) return;
+      const pid = cb.dataset.batchid;
+      if (cb.checked) frameBatchSelected.add(pid);
+      else frameBatchSelected.delete(pid);
+      updateFrameBatchConfirmBtn();
+    });
+
+    $('btnFrameBatchSelectAll')?.addEventListener('click', () => {
+      $('frameBatchList')?.querySelectorAll('input[data-batchid]:not(:disabled)').forEach(cb => {
+        cb.checked = true;
+        frameBatchSelected.add(cb.dataset.batchid);
+      });
+      updateFrameBatchConfirmBtn();
+    });
+
+    $('btnFrameBatchSelectNone')?.addEventListener('click', () => {
+      frameBatchSelected.clear();
+      $('frameBatchList')?.querySelectorAll('input[data-batchid]').forEach(cb => { cb.checked = false; });
+      updateFrameBatchConfirmBtn();
+    });
+
+    $('btnConfirmFrameBatchRender')?.addEventListener('click', async () => {
+      const ids = Array.from(frameBatchSelected);
+      if (ids.length === 0) return;
+      const btn = $('btnConfirmFrameBatchRender');
+      const useGpu = Boolean(el.chkGpuRender?.checked);
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Memasukkan ke Antrean...';
+      }
+      let addedCount = 0;
+      let failedCount = 0;
+      for (const pid of ids) {
+        try {
+          let projData = null;
+          if (pid === state.activeFrameProjectId && state.currentFrameProject) {
+            syncFormToFrameVariant();
+            projData = state.currentFrameProject;
+          } else {
+            const pRes = await fetch(`/api/frame-projects/${encodeURIComponent(pid)}`);
+            if (!pRes.ok) throw new Error('Proyek tidak ditemukan');
+            projData = await pRes.json();
+          }
+          const res = await fetch('/api/render', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              productId: pid,
+              productData: projData,
+              target: 'v1',
+              fps: 30,
+              quality: 'balanced',
+              customOutputName: (projData.name || pid).trim(),
+              useGpu,
+              autoRenderCover: false,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Gagal');
+          if (data.activeJob !== undefined) state.renderQueue.activeJob = data.activeJob;
+          if (Array.isArray(data.queue)) state.renderQueue.queue = data.queue;
+          if (typeof data.isRendering === 'boolean') state.isRendering = data.isRendering;
+          addedCount++;
+        } catch (err) {
+          failedCount++;
+          console.warn('[BATCH RENDER]', pid, err);
+        }
+      }
+      closeFrameBatchModal();
+      syncFrameRenderButtonUI();
+      renderFrameRenderQueueCard();
+      renderFrameQuickSwitchBar();
+      showToast({
+        type: failedCount > 0 ? 'warn' : 'success',
+        title: 'Batch Render Dimulai',
+        message: `${addedCount} video masuk proses/antrean render${failedCount > 0 ? ` (${failedCount} gagal)` : ''}.`,
+      });
     });
 
     $('btnFrameCancelInline')?.addEventListener('click', () => {
@@ -12906,7 +13854,7 @@
 
       if (isMod && !e.shiftKey && !e.altKey && e.key === 'Enter') {
         const btn = $('btnFrameStartRender');
-        if (btn && !btn.disabled && !state.isRendering) {
+        if (btn && !btn.disabled) {
           e.preventDefault();
           btn.click();
         }
@@ -13012,21 +13960,55 @@
 
         if (productName || videoUrl) {
           const baseName = productName || 'Draft Konten';
-          const slug = baseName
+          const baseSlug = baseName
             .toLowerCase()
             .replace(/[^a-z0-9_-]/g, '-')
             .replace(/-+/g, '-')
             .replace(/^-|-$/g, '') || `draft-${Date.now()}`;
 
           const baseWm = (state.defaultWatermark || '@spillbyna').split('|')[0].trim() || '@spillbyna';
-          const existing = (state.frameProjects || []).find(p => p.id === slug);
+          const existing = (state.frameProjects || []).find(
+            p => p.id === baseSlug || String(p.name || '').trim().toLowerCase() === baseName.toLowerCase()
+          );
+
+          let targetSlug = baseSlug;
+          let targetName = baseName;
+          let shouldUpdateExisting = false;
+
           if (existing) {
-            const loaded = await fetch(`/api/frame-projects/${encodeURIComponent(slug)}`).then(r => r.ok ? r.json() : null).catch(() => null);
+            const existingIds = new Set((state.frameProjects || []).map(p => p.id));
+            let suffix = 2;
+            while (existingIds.has(`${baseSlug}-${suffix}`)) suffix++;
+            const nextSlug = `${baseSlug}-${suffix}`;
+            const nextName = `${baseName} (${suffix})`;
+
+            const createSeparate = await showConfirmDialog({
+              title: 'Nama Produk Sudah Ada',
+              message: `Proyek <strong>"${escapeHtml(existing.name || baseName)}"</strong> sudah tersimpan di Video Bingkai.`,
+              subtext: `Klik "Buat Proyek Baru" untuk membuat proyek terpisah "${nextName}" tanpa menimpa proyek lama, atau "Perbarui Proyek Lama" untuk memperbarui data proyek yang sudah ada.`,
+              confirmText: 'Buat Proyek Baru',
+              cancelText: 'Perbarui Proyek Lama',
+              isDanger: false,
+            });
+
+            if (createSeparate) {
+              targetSlug = nextSlug;
+              targetName = nextName;
+              shouldUpdateExisting = false;
+            } else {
+              targetSlug = existing.id;
+              targetName = baseName;
+              shouldUpdateExisting = true;
+            }
+          }
+
+          if (shouldUpdateExisting && existing) {
+            const loaded = await fetch(`/api/frame-projects/${encodeURIComponent(targetSlug)}`).then(r => r.ok ? r.json() : null).catch(() => null);
             if (loaded) {
               const updated = {
                 ...loaded,
                 studioMode: 'frame',
-                name: baseName || loaded.name,
+                name: targetName || loaded.name,
                 socialUrl: videoUrl || loaded.socialUrl || '',
                 affiliateUrl: shopeeUrl || loaded.affiliateUrl || '',
                 secondaryAffiliateUrl: tokopediaUrl || loaded.secondaryAffiliateUrl || '',
@@ -13067,7 +14049,7 @@
                   },
                 },
               };
-              await fetch(`/api/frame-projects/${encodeURIComponent(slug)}`, {
+              await fetch(`/api/frame-projects/${encodeURIComponent(targetSlug)}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(updated),
@@ -13075,9 +14057,9 @@
             }
           } else {
             const newProj = {
-              id: slug,
+              id: targetSlug,
               studioMode: 'frame',
-              name: baseName,
+              name: targetName,
               customOutputName: '',
               videoSource: '',
               socialUrl: videoUrl,
@@ -13121,23 +14103,18 @@
               },
             };
             const prevV = state.currentFrameProject?.variants?.v1;
-            const appliedDefault = applyDefaultStyleToVariant(newProj.variants.v1);
-            if (!appliedDefault && prevV) {
-              if (prevV.bgMode) newProj.variants.v1.bgMode = prevV.bgMode;
-              if (prevV.bgPreset) newProj.variants.v1.bgPreset = prevV.bgPreset;
-              if (prevV.bgCustomSrc) newProj.variants.v1.bgCustomSrc = prevV.bgCustomSrc;
-              if (prevV.bgDimOpacity !== undefined) newProj.variants.v1.bgDimOpacity = prevV.bgDimOpacity;
-            }
-            await fetch(`/api/frame-projects/${encodeURIComponent(slug)}`, {
+            applyDefaultStyleToVariant(newProj.variants.v1);
+            inheritBgFromPreviousVariant(newProj.variants.v1, prevV);
+            await fetch(`/api/frame-projects/${encodeURIComponent(targetSlug)}`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(newProj),
             });
           }
 
-          state.activeFrameProjectId = slug;
+          state.activeFrameProjectId = targetSlug;
           await loadFrameProjectsList({ preserveActive: true });
-          await selectFrameProjectById(slug);
+          await selectFrameProjectById(targetSlug);
 
           const hasLocalVid = Boolean(
             state.currentFrameProject?.variants?.v1?.videoSrc ||
@@ -13147,7 +14124,7 @@
             showToast({
               type: 'success',
               title: 'Draft Masuk ke Video Bingkai',
-              message: `${baseName} dimuat. Mengambil video otomatis...`,
+              message: `${targetName} dimuat. Mengambil video otomatis...`,
             });
             setTimeout(() => {
               $('btnDownloadSocialUrl')?.click();
@@ -13156,7 +14133,7 @@
             showToast({
               type: 'success',
               title: 'Draft Masuk ke Video Bingkai',
-              message: `${baseName} siap diedit & di-render.`,
+              message: `${targetName} siap diedit & di-render.`,
             });
           }
         }

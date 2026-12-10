@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Affiliate Studio</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
@@ -1513,6 +1513,16 @@
                           </div>
                         </div>
 
+                        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+                          <button type="button" class="btn small" id="btnAutoDetectCoverFrame">
+                            <svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg>
+                            <span>Auto Deteksi Produk</span>
+                          </button>
+                          <span id="coverAutoDetectStatus" class="form-hint" style="margin: 0; font-size: 11px;">
+                            Otomatis cari frame produk paling jelas dari 4 klip (saat render juga berjalan otomatis jika detik dikosongkan).
+                          </span>
+                        </div>
+
                         <div class="form-row two-col" style="gap: 10px; margin-bottom: 10px;">
                           <div class="form-group" style="margin: 0;">
                             <label class="form-label" for="inputCoverBadge" style="font-size: 11.5px;">Badge / Label
@@ -1655,6 +1665,12 @@
                         <use href="#i-plus"></use>
                       </svg> Baru
                     </button>
+                    <button class="btn small" id="btnFrameBatchRender" type="button"
+                      title="Pilih beberapa proyek sekaligus untuk dimasukkan ke antrean render">
+                      <svg class="ic" aria-hidden="true">
+                        <use href="#i-film"></use>
+                      </svg> Batch
+                    </button>
                     <button class="btn small icon-only danger" id="btnDeleteFrameProject" type="button"
                       aria-label="Hapus proyek" title="Hapus proyek ini">
                       <svg class="ic" aria-hidden="true">
@@ -1662,6 +1678,8 @@
                       </svg>
                     </button>
                   </div>
+                  <div class="frame-quick-strip" id="frameQuickSwitchBar" role="tablist"
+                    aria-label="Pindah cepat proyek Video Bingkai terbaru" style="display: none;"></div>
                 </div>
 
                 <div class="frame-simple-body">
@@ -1780,14 +1798,23 @@
                     <div class="frame-step-group">
                       <div class="frame-step-label-row">
                         <label class="form-label frame-step-heading" for="inputFrameHookText">2. Tulis Hook</label>
-                        <button type="button" class="btn small frame-chip-btn frame-tool-btn" id="btnFrameGeminiHelper"
-                          title="Langsung buat &amp; salin gambar kolase 4 frame video ke clipboard (Pintasan: Ctrl+G)">
-                          <svg class="ic" aria-hidden="true">
-                            <use href="#i-clipboard-copy"></use>
-                          </svg>
-                          <span>Salin Gambar</span>
-                          <kbd class="kbd-hint" aria-hidden="true">Ctrl+G</kbd>
-                        </button>
+                        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                          <button type="button" class="btn small primary frame-chip-btn" id="btnFrameAiGenerate"
+                            title="Generate 5 opsi Hook, gaya tampilan &amp; Caption otomatis via API AI">
+                            <svg class="ic" aria-hidden="true">
+                              <use href="#i-sparkles"></use>
+                            </svg>
+                            <span>Generate AI</span>
+                          </button>
+                          <button type="button" class="btn small frame-chip-btn frame-tool-btn" id="btnFrameGeminiHelper"
+                            title="Cadangan manual: salin gambar kolase 4 frame video ke clipboard (Pintasan: Ctrl+G)">
+                            <svg class="ic" aria-hidden="true">
+                              <use href="#i-clipboard-copy"></use>
+                            </svg>
+                            <span>Salin Gambar</span>
+                            <kbd class="kbd-hint" aria-hidden="true">Ctrl+G</kbd>
+                          </button>
+                        </div>
                         <select id="selectFrameHookFont" style="display: none;" aria-hidden="true"></select>
                       </div>
 
@@ -2171,7 +2198,14 @@
                     <div class="frame-step-group frame-step-last">
                       <div class="frame-step-label-row">
                         <label class="form-label frame-step-heading" for="inputFrameCaption">Caption Posting</label>
-                        <div style="display: flex; gap: 5px;">
+                        <div style="display: flex; gap: 5px; flex-wrap: wrap;">
+                          <button type="button" class="btn small primary frame-chip-btn" id="btnFrameAiGenerateFromCaption"
+                            title="Generate Hook &amp; Caption otomatis via API AI">
+                            <svg class="ic" aria-hidden="true">
+                              <use href="#i-sparkles"></use>
+                            </svg>
+                            <span>Generate AI</span>
+                          </button>
                           <button type="button" class="btn small frame-chip-btn" id="btnGenerateFrameCaption"
                             title="Isi otomatis template caption sesuai nama produk & kategori">Isi Template</button>
                           <button type="button" class="btn small frame-chip-btn" id="btnCopyFrameCaption"
@@ -2277,6 +2311,17 @@
                       <p class="live-note">Dirender oleh komposisi Remotion yang sama dengan video akhir (~2 detik per
                         perubahan).</p>
                     </div>
+                  </div>
+
+                  <!-- Kartu Antrean Render Background (Hanya Muncul Saat Ada Render Aktif / Antrean) -->
+                  <div class="frame-render-queue-card" id="frameRenderQueueCard" style="display: none;"
+                    aria-live="polite">
+                    <div class="frame-rq-head">
+                      <span class="frame-rq-title" id="frameRenderQueueTitle">Antrean Render</span>
+                      <button type="button" class="btn small frame-chip-btn" id="btnFrameClearRenderQueue"
+                        style="display: none;" title="Hapus semua video yang masih menunggu di antrean">Kosongkan</button>
+                    </div>
+                    <div class="frame-rq-list" id="frameRenderQueueList"></div>
                   </div>
                 </section>
 
@@ -2397,6 +2442,17 @@
                         Buka
                       </a>
                     </div>
+                  </div>
+
+                  <!-- Kartu Antrean Render Background (Hanya Muncul Saat Ada Render Aktif / Antrean) -->
+                  <div class="frame-render-queue-card" id="frameRenderQueueCard" style="display: none;"
+                    aria-live="polite">
+                    <div class="frame-rq-head">
+                      <span class="frame-rq-title" id="frameRenderQueueTitle">Antrean Render</span>
+                      <button type="button" class="btn small frame-chip-btn" id="btnFrameClearRenderQueue"
+                        style="display: none;" title="Hapus semua video yang masih menunggu di antrean">Kosongkan</button>
+                    </div>
+                    <div class="frame-rq-list" id="frameRenderQueueList"></div>
                   </div>
                 </section>
               </div>
@@ -3869,6 +3925,188 @@
       </div>
       <div class="modal-footer" style="justify-content: flex-end;">
         <button class="btn small" id="btnCloseGeminiHelperModal2" type="button">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Generate Hook & Caption via API AI (OpenRouter) -->
+  <div class="modal-backdrop" id="modalFrameAiGenerator" role="dialog" aria-modal="true"
+    aria-labelledby="modalFrameAiTitle" style="display: none;">
+    <div class="modal-dialog" style="max-width: 680px;">
+      <div class="modal-header">
+        <div style="min-width: 0;">
+          <h3 id="modalFrameAiTitle" class="modal-title" style="display: flex; align-items: center; gap: 7px;">
+            <svg class="ic" style="color: var(--signal);" aria-hidden="true">
+              <use href="#i-sparkles"></use>
+            </svg>
+            <span>Generate Hook &amp; Caption AI</span>
+          </h3>
+          <p class="panel-sub" id="frameAiActiveModelMeta" style="margin-top: 2px;">
+            OpenRouter · meta/muse-ember-1.1:free (auto-cadangan :free)
+          </p>
+        </div>
+        <button class="btn small icon-only modal-close-btn" id="btnCloseFrameAiModal" type="button" title="Tutup"
+          aria-label="Tutup">
+          <svg class="ic" aria-hidden="true">
+            <use href="#i-x"></use>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px; max-height: 74vh; overflow-y: auto;">
+        <!-- Pengaturan OpenRouter API Key & Model (Khusus Video Bingkai, tersimpan lokal di config.json) -->
+        <details class="bank-drawer frame-ai-config-drawer" id="frameAiConfigDrawer" style="margin: 0;">
+          <summary style="display: flex; align-items: center; justify-content: space-between;">
+            <span>Pengaturan OpenRouter API</span>
+            <span class="frame-batch-pill" id="frameAiKeyBadge">Belum diatur</span>
+          </summary>
+          <div class="frame-ai-config-body">
+            <div class="form-row two-col" style="gap: 8px;">
+              <div class="form-group" style="margin: 0;">
+                <label class="form-label" for="inputFrameAiApiKey" style="font-size: 11.5px;">
+                  API Key OpenRouter
+                  <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer"
+                    style="font-weight: 500; color: var(--signal); margin-left: 6px;">Ambil key ↗</a>
+                </label>
+                <input class="input" type="password" id="inputFrameAiApiKey" autocomplete="off"
+                  placeholder="sk-or-v1-... (tersimpan lokal di config.json)">
+              </div>
+              <div class="form-group" style="margin: 0;">
+                <label class="form-label" for="inputFrameAiModel" style="font-size: 11.5px;">Model ID OpenRouter</label>
+                <input class="input" type="text" id="inputFrameAiModel" value="meta/muse-ember-1.1:free"
+                  placeholder="meta/muse-ember-1.1:free">
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <span class="form-hint" id="frameAiConfigHint" style="margin: 0; font-size: 11px;">
+                Sekali generate otomatis mengisi Hook 1 &amp; Caption ke proyek Video Bingkai.
+              </span>
+              <div style="display: flex; gap: 6px;">
+                <button type="button" class="btn small" id="btnFrameAiClearKey" style="display: none;">Hapus Key</button>
+                <button type="button" class="btn small primary" id="btnFrameAiSaveConfig">Simpan</button>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <!-- Baris Kontrol Generate -->
+        <div class="frame-ai-run-bar">
+          <input class="input" type="text" id="inputFrameAiExtraNotes"
+            placeholder="Info tambahan opsional (mis. bahan crinkle, warna sage, muat botol 1L)...">
+          <div class="frame-ai-run-actions">
+            <label class="check-inline" style="font-size: 11.5px;">
+              <input type="checkbox" id="chkFrameAiUseVision" checked>
+              <span>Kirim kolase 4 frame video</span>
+            </label>
+            <button type="button" class="btn small primary" id="btnFrameAiRun">
+              <svg class="ic" aria-hidden="true">
+                <use href="#i-sparkles"></use>
+              </svg>
+              <span>Generate Sekarang</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Status Loading / Error -->
+        <div class="frame-ai-status" id="frameAiStatusBox" style="display: none;" role="status" aria-live="polite"></div>
+
+        <!-- Area Hasil AI -->
+        <div class="frame-ai-results" id="frameAiResultArea" style="display: none;">
+          <!-- Pengamatan + Mini Kolase -->
+          <div class="frame-ai-obs-row" id="frameAiObsRow">
+            <img id="frameAiCollageThumb" class="frame-ai-collage-thumb" alt="Kolase 4 frame" style="display: none;">
+            <div style="min-width: 0; flex: 1;">
+              <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap;">
+                <strong style="font-size: 12px; color: var(--text-main);">Pengamatan AI</strong>
+                <span class="frame-batch-pill ok" id="frameAiModeBadge">Vision + Teks</span>
+              </div>
+              <p id="frameAiObsText" class="frame-ai-obs-text"></p>
+            </div>
+          </div>
+
+          <!-- 5 Opsi Hook Siap Klik -->
+          <div>
+            <div class="frame-step-label-row" style="margin-bottom: 6px;">
+              <span class="form-label" style="margin: 0; font-size: 12px;">Pilih 1 dari 5 Opsi Hook (klik untuk langsung pakai)</span>
+            </div>
+            <div class="frame-ai-hooks-grid" id="frameAiHooksList"></div>
+          </div>
+
+          <!-- Rekomendasi Tampilan Studio -->
+          <div class="frame-ai-studio-box" id="frameAiStudioBox" style="display: none;">
+            <div style="min-width: 0; flex: 1;">
+              <div style="font-size: 11.5px; color: var(--text-muted); margin-bottom: 2px;">Rekomendasi Tampilan Studio</div>
+              <div style="font-size: 12.5px; color: var(--text-main); font-weight: 600;" id="frameAiStudioSummary"></div>
+              <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 2px;" id="frameAiStudioReason"></div>
+            </div>
+            <button type="button" class="btn small" id="btnFrameAiApplyStudio">Terapkan Gaya &amp; BG</button>
+          </div>
+
+          <!-- Caption Siap Posting -->
+          <div>
+            <div class="frame-step-label-row" style="margin-bottom: 6px;">
+              <label class="form-label" for="frameAiCaptionPreview" style="margin: 0; font-size: 12px;">Caption Siap Posting</label>
+              <button type="button" class="btn small" id="btnFrameAiApplyCaption">Pakai Caption</button>
+            </div>
+            <textarea class="input" id="frameAiCaptionPreview" rows="6"
+              style="font-size: 12px; line-height: 1.5; resize: vertical;"></textarea>
+          </div>
+
+          <!-- Raw Output (Opsional untuk inspeksi) -->
+          <details class="bank-drawer" style="margin: 0;">
+            <summary>Lihat respons mentah AI</summary>
+            <div style="padding: 8px;">
+              <pre id="frameAiRawPreview" class="frame-ai-raw-pre"></pre>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+        <button class="btn small" id="btnFrameAiFallbackGemini" type="button"
+          title="Buka kit salin manual untuk Google Gemini">Mode Manual (Salin ke Gemini)</button>
+        <div style="display: flex; gap: 6px;">
+          <button class="btn small" id="btnCloseFrameAiModal2" type="button">Tutup</button>
+          <button class="btn small primary" id="btnFrameAiApplyAll" type="button" style="display: none;">
+            Terapkan Hook + Gaya + Caption
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Render Batch Video Bingkai -->
+  <div class="modal-backdrop" id="modalFrameBatchRender" role="dialog" aria-modal="true"
+    aria-labelledby="modalFrameBatchTitle" style="display: none;">
+    <div class="modal-dialog" style="max-width: 560px;">
+      <div class="modal-header">
+        <div style="min-width: 0;">
+          <h3 id="modalFrameBatchTitle" class="modal-title">Render Batch Video Bingkai</h3>
+          <p class="form-hint" style="margin: 2px 0 0;">Centang proyek yang ingin dirender berurutan di latar belakang.</p>
+        </div>
+        <button class="btn small icon-only" id="btnCloseFrameBatchModal" type="button" aria-label="Tutup">✕</button>
+      </div>
+      <div class="modal-body" style="display: flex; flex-direction: column; gap: 10px;">
+        <div class="frame-batch-toolbar">
+          <div class="seg-mini" id="frameBatchFilterSeg" role="group" aria-label="Filter daftar proyek batch">
+            <button type="button" data-bfilter="ready" class="active">Siap Video</button>
+            <button type="button" data-bfilter="all">Semua</button>
+          </div>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <button type="button" class="btn small frame-chip-btn" id="btnFrameBatchSelectAll">Pilih Semua</button>
+            <button type="button" class="btn small frame-chip-btn" id="btnFrameBatchSelectNone">Batal Pilih</button>
+          </div>
+        </div>
+        <div class="frame-batch-list" id="frameBatchList" role="list"></div>
+      </div>
+      <div class="modal-footer" style="justify-content: space-between; align-items: center;">
+        <span class="form-hint" id="lblFrameBatchSelected" style="margin: 0;">0 video dipilih</span>
+        <div style="display: flex; gap: 8px;">
+          <button class="btn small" id="btnCancelFrameBatchModal" type="button">Batal</button>
+          <button class="btn small primary" id="btnConfirmFrameBatchRender" type="button" disabled>
+            Masukkan ke Antrean Render
+          </button>
+        </div>
       </div>
     </div>
   </div>

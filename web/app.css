@@ -1,58 +1,59 @@
 /* Affiliate Studio / app.css */
 
-/* Meja edit: grafit hangat, satu warna sinyal (amber ala timecode), dan empat warna babak
-   yang hanya dipakai untuk menandai Hook / Demo / Spec / CTA di timeline dan storyboard.
-   Nama --accent-rose dan --accent-gold dipertahankan sebagai alias agar aturan lama tetap jalan. */
+/* Neutral Studio Dark (gaya Figma / Linear / Magnific):
+   permukaan abu-hitam netral agar tidak memengaruhi persepsi warna preview video,
+   aksen monokrom putih kontras tinggi, border hairline, dan sudut halus. */
 :root {
-  --bg-ground: #131312;
-  --bg-surface: #1a1a18;
+  --bg-ground: #0d0e11;
+  --bg-surface: #14161a;
   --bg-panel: var(--bg-surface);
-  --bg-raised: #232321;
-  --bg-card: #1e1e1c;
-  --bg-active: #2c2c29;
-  --border-subtle: rgba(236, 232, 222, 0.10);
-  --border-rule: rgba(236, 232, 222, 0.06);
-  --border-control: #3b3b36;
-  --border-strong: #55554d;
+  --bg-elevated: #1a1c22;
+  --bg-raised: #1d2026;
+  --bg-card: #17191e;
+  --bg-active: #252830;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-rule: rgba(255, 255, 255, 0.05);
+  --border-control: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.24);
 
-  --text-main: #ece8de;
+  --text-main: #f4f5f7;
   --text-primary: var(--text-main);
-  --text-muted: #aaa598;
-  --text-faint: #928d80;
+  --text-muted: #9a9fa9;
+  --text-faint: #737882;
 
-  --signal: #f2a93b;
-  --signal-hover: #ffbd5c;
-  --signal-ink: #1c1303;
-  --signal-soft: rgba(242, 169, 59, 0.14);
+  --signal: #f4f5f7;
+  --signal-hover: #ffffff;
+  --signal-ink: #0d0e11;
+  --signal-soft: rgba(255, 255, 255, 0.10);
 
-  --c-hook: #df6b57;
-  --c-demo: #58a6c4;
-  --c-spec: #9db85e;
-  --c-cta: #f2a93b;
+  --c-hook: #f87171;
+  --c-demo: #60a5fa;
+  --c-spec: #4ade80;
+  --c-cta: #fbbf24;
 
   --accent-rose: var(--signal);
   --accent-rose-hover: var(--signal-hover);
   --accent-rose-soft: var(--signal-soft);
-  --accent-rose-ink: #ffe2b0;
+  --accent-rose-ink: #f4f5f7;
 
   --accent-gold: var(--signal);
   --accent-gold-soft: var(--signal-soft);
-  --accent-gold-ink: #ffe2b0;
+  --accent-gold-ink: #f4f5f7;
 
-  --accent-emerald: #6fb88b;
+  --accent-emerald: #34d399;
   --emerald: var(--accent-emerald);
-  --accent-emerald-soft: rgba(111, 184, 139, 0.14);
-  --accent-emerald-ink: #c9ecd6;
+  --accent-emerald-soft: rgba(52, 211, 153, 0.14);
+  --accent-emerald-ink: #a7f3d0;
 
-  --accent-indigo: #58a6c4;
-  --accent-indigo-soft: rgba(88, 166, 196, 0.14);
+  --accent-indigo: #60a5fa;
+  --accent-indigo-soft: rgba(96, 165, 250, 0.14);
 
-  --font: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font: "DM Sans", "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-sans: var(--font);
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --radius-card: 6px;
-  --radius-control: 4px;
+  --radius-card: 10px;
+  --radius-control: 7px;
   --control-height: 34px;
   --pad: 24px;
   --gap: 20px;
@@ -152,9 +153,9 @@ a {
 .brand-icon {
   width: 28px;
   height: 28px;
-  border-radius: 6px;
-  background: var(--accent-rose);
-  color: #fff;
+  border-radius: 7px;
+  background: var(--signal);
+  color: var(--signal-ink);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -604,7 +605,7 @@ select {
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--text-muted);
-  background: rgba(236, 232, 222, 0.06);
+  background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
@@ -613,7 +614,7 @@ select {
 .custom-select-option.is-selected .custom-select-num {
   color: var(--signal);
   background: var(--signal-soft);
-  border-color: rgba(242, 169, 59, 0.34);
+  border-color: var(--border-strong);
 }
 
 .custom-select-arrow {
@@ -840,8 +841,8 @@ textarea.input {
 }
 
 .segmented button.active {
-  background: var(--accent-rose);
-  color: #fff;
+  background: var(--signal);
+  color: var(--signal-ink);
 }
 
 /* ==========================================================================
@@ -6064,7 +6065,7 @@ body {
 #btnToggleCoverGrid[aria-pressed="true"] {
   border-color: var(--signal);
   color: var(--signal);
-  background: rgba(242, 169, 59, 0.12);
+  background: var(--signal-soft);
 }
 
 /* ==========================================================================
@@ -6459,7 +6460,7 @@ body {
 
 .save-status-pill[data-state="saving"] {
   color: var(--signal);
-  border-color: rgba(242, 169, 59, 0.28);
+  border-color: var(--border-strong);
 }
 
 .save-status-pill[data-state="saving"]::before {
@@ -8304,4 +8305,431 @@ body[data-studio-submode="frame"] #btnOpenBatchModal {
   .kbd-hint {
     display: none;
   }
+}
+
+
+/* ==========================================================================
+   QUICK-SWITCH PROYEK TERBARU, ANTREAN RENDER BACKGROUND, & MODAL BATCH
+   ========================================================================== */
+.frame-quick-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.frame-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 175px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.frame-quick-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+.frame-quick-chip.active {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.frame-quick-chip .fqc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frame-quick-chip .fqc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-faint);
+}
+
+.frame-quick-chip .fqc-dot.is-ready {
+  background: var(--accent-emerald);
+}
+
+.frame-quick-chip .fqc-dot.is-rendering {
+  background: var(--signal);
+  box-shadow: 0 0 0 2px rgba(244, 245, 247, 0.22);
+}
+
+.frame-quick-chip .fqc-dot.is-queued {
+  background: #fbbf24;
+}
+
+.frame-quick-chip .fqc-tag {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.frame-quick-chip.active .fqc-tag {
+  color: var(--text-main);
+}
+
+/* Kartu Antrean Render di bawah preview 9:16 */
+.frame-render-queue-card {
+  width: 100%;
+  max-width: 292px;
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.frame-rq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.frame-rq-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.frame-rq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.frame-rq-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-rule);
+  font-size: 11.5px;
+}
+
+.frame-rq-item.is-active {
+  border-color: var(--border-strong);
+  background: var(--bg-active);
+}
+
+.frame-rq-item-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.frame-rq-badge {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--signal-soft);
+  color: var(--text-main);
+  flex-shrink: 0;
+}
+
+.frame-rq-item.is-active .frame-rq-badge {
+  background: var(--signal);
+  color: var(--signal-ink);
+}
+
+.frame-rq-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-main);
+}
+
+.frame-rq-del {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.frame-rq-del:hover {
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+}
+
+/* Modal Render Batch */
+.frame-batch-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.frame-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.frame-batch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.frame-batch-row:hover {
+  border-color: var(--border-strong);
+}
+
+.frame-batch-row.is-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.frame-batch-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.frame-batch-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frame-batch-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.frame-batch-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  background: var(--bg-surface);
+}
+
+.frame-batch-pill.ok {
+  color: var(--accent-emerald-ink);
+  background: var(--accent-emerald-soft);
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+.frame-batch-pill.warn {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.frame-batch-pill.busy {
+  color: var(--signal-ink);
+  background: var(--signal);
+  border-color: var(--signal);
+}
+
+/* ==========================================================================
+   MODAL GENERATE AI (OPENROUTER HOOK & CAPTION)
+   ========================================================================== */
+.frame-ai-config-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.frame-ai-run-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.frame-ai-run-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.frame-ai-status {
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-main);
+}
+
+.frame-ai-status.is-error {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.1);
+  color: #fecdd3;
+}
+
+.frame-ai-status.is-loading {
+  border-color: rgba(250, 204, 21, 0.35);
+  background: rgba(250, 204, 21, 0.08);
+  color: #fef08a;
+}
+
+.frame-ai-results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.frame-ai-obs-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.frame-ai-collage-thumb {
+  width: 78px;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.frame-ai-obs-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.frame-ai-hooks-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+
+.frame-ai-hook-card {
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.frame-ai-hook-card:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.frame-ai-hook-card.active {
+  border-color: var(--signal);
+  background: rgba(250, 204, 21, 0.08);
+}
+
+.frame-ai-hook-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+
+.frame-ai-hook-text {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: pre-line;
+  color: var(--text-main);
+}
+
+.frame-ai-studio-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.frame-ai-raw-pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-muted);
+  max-height: 220px;
+  overflow-y: auto;
 }

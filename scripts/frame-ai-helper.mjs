@@ -1,0 +1,526 @@
+/**
+ * frame-ai-helper.mjs
+ * Integrasi OpenRouter / OpenAI-compatible API (default: deepseek/deepseek-v4.1-flash:free)
+ * untuk generate 5 opsi Hook 2 baris, rekomendasi Tampilan Studio, dan Caption Video Bingkai
+ * langsung dari kolase 4 frame video + docs/prompt-gemini-hook-bingkai.md.
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+export const DEFAULT_AI_BASE_URL = 'https://openrouter.ai/api/v1';
+export const DEFAULT_AI_MODEL = 'meta/muse-ember-1.1:free';
+
+const OPENROUTER_FREE_FALLBACK_MODELS = [
+  'meta/muse-ember-1.1:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'google/gemma-4-31b-it:free',
+  'openrouter/free',
+];
+
+const BG_NAME_TO_PRESET = new Map([
+  ['satin pink', 'satin_blush'],
+  ['pink', 'satin_blush'],
+  ['satin_blush', 'satin_blush'],
+  ['satin ivory', 'satin_ivory'],
+  ['ivory', 'satin_ivory'],
+  ['satin_ivory', 'satin_ivory'],
+  ['linen krem', 'linen_cream'],
+  ['linen', 'linen_cream'],
+  ['linen_cream', 'linen_cream'],
+  ['marmer putih', 'white_marble'],
+  ['marmer', 'white_marble'],
+  ['white_marble', 'white_marble'],
+  ['rose lembut', 'rose_mist'],
+  ['rose', 'rose_mist'],
+  ['rose_mist', 'rose_mist'],
+  ['sage hijau', 'sage_silk'],
+  ['sage', 'sage_silk'],
+  ['sage_silk', 'sage_silk'],
+  ['cokelat mocha', 'mocha_velvet'],
+  ['coklat mocha', 'mocha_velvet'],
+  ['mocha', 'mocha_velvet'],
+  ['mocha_velvet', 'mocha_velvet'],
+  ['hitam elegan', 'midnight_silk'],
+  ['hitam', 'midnight_silk'],
+  ['midnight_silk', 'midnight_silk'],
+]);
+
+const STYLE_NAME_TO_ID = new Map([
+  ['label+judul', 'eyebrow_serif'],
+  ['eyebrow_serif', 'eyebrow_serif'],
+  ['kutipan', 'quote_serif'],
+  ['quote_serif', 'quote_serif'],
+  ['judul+sub', 'title_sub'],
+  ['title_sub', 'title_sub'],
+  ['pil+judul', 'pill_eyebrow'],
+  ['pill_eyebrow', 'pill_eyebrow'],
+  ['garis halus', 'divider_serif'],
+  ['divider_serif', 'divider_serif'],
+  ['editorial', 'serif_editorial'],
+  ['serif_editorial', 'serif_editorial'],
+  ['modern+miring', 'modern_italic'],
+  ['modern_italic', 'modern_italic'],
+  ['miring+modern', 'italic_modern'],
+  ['italic_modern', 'italic_modern'],
+  ['modern', 'clean_sans'],
+  ['clean_sans', 'clean_sans'],
+  ['caps mewah', 'spaced_caps'],
+  ['spaced_caps', 'spaced_caps'],
+  ['miring', 'italic_grace'],
+  ['italic_grace', 'italic_grace'],
+  ['kaca', 'glass_card'],
+  ['glass_card', 'glass_card'],
+  ['kapsul', 'soft_pill'],
+  ['soft_pill', 'soft_pill'],
+  ['gelap', 'dark_pill'],
+  ['dark_pill', 'dark_pill'],
+  ['label', 'label_lines'],
+  ['label_lines', 'label_lines'],
+]);
+
+function normalizeLookupKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^[\[\("'`*]+|[\]\)"'`*]+$/g, '')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function maskApiKey(key) {
+  const s = String(key || '').trim();
+  if (!s) return '';
+  if (s.length <= 10) return '••••••••';
+  return `${s.slice(0, 8)}••••••${s.slice(-4)}`;
+}
+
+/**
+ * Baca template prompt v3 dari docs/prompt-gemini-hook-bingkai.md dan isi detail produk.
+ */
+export function buildFramePromptText({ docsDir, productName = '', category = '', spillId = '', extraNotes = '' }) {
+  const promptFilePath = path.join(docsDir, 'prompt-gemini-hook-bingkai.md');
+  let promptText = '';
+  if (fs.existsSync(promptFilePath)) {
+    const md = fs.readFileSync(promptFilePath, 'utf8');
+    const m = md.match(/````text\r?\n([\s\S]*?)\r?\n````/);
+    promptText = m ? m[1].trim() : md.trim();
+  }
+  if (!promptText) {
+    throw new Error('File docs/prompt-gemini-hook-bingkai.md tidak ditemukan.');
+  }
+
+  const cleanName = String(productName || '').trim();
+  const cleanCat = String(category || '').trim();
+  const cleanNo = String(spillId || '').trim();
+  const cleanExtra = String(extraNotes || '').trim();
+
+  const nameWithNotes = cleanExtra
+    ? (cleanName ? `${cleanName} (${cleanExtra})` : cleanExtra)
+    : cleanName;
+
+  return promptText
+    .replace(/^Nama \/ detail produk:.*$/m, `Nama / detail produk: ${nameWithNotes}`)
+    .replace(/^Kategori:.*$/m, `Kategori: ${cleanCat}`)
+    .replace(/^Nomor Bio \(opsional, mis\. 001\):.*$/m, `Nomor Bio (opsional, mis. 001): ${cleanNo}`);
+}
+
+/**
+ * Ekstrak kolase 4 frame (grid 2x2) dari video lokal menggunakan FFmpeg.
+ */
+export async function extractCollageDataUrl({ inputPath, durationSec = 10, format = 'jpeg', width = 380 }) {
+  if (!inputPath || !fs.existsSync(inputPath)) return '';
+  const ext = format === 'png' ? 'png' : 'jpg';
+  const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+  const fpsSample = Math.max(0.15, 4 / Math.max(1.5, Number(durationSec) || 10));
+  const tmpFile = path.join(
+    os.tmpdir(),
+    `frame_ai_collage_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`
+  );
+
+  try {
+    const args = [
+      '-y',
+      '-i', inputPath,
+      '-vf', `fps=${fpsSample.toFixed(4)},scale=${width}:-2,tile=2x2:padding=6:margin=6:color=black`,
+      '-frames:v', '1',
+    ];
+    if (format !== 'png') {
+      args.push('-q:v', '4');
+    }
+    args.push(tmpFile);
+
+    await new Promise((resolve, reject) => {
+      const ff = spawn('ffmpeg', args, { windowsHide: true });
+      let errBuf = '';
+      ff.stderr.on('data', d => { errBuf += d.toString(); });
+      ff.on('error', reject);
+      ff.on('close', code => {
+        if (code === 0 && fs.existsSync(tmpFile)) resolve();
+        else reject(new Error(errBuf.trim().split('\n').slice(-3).join(' | ') || `ffmpeg exited ${code}`));
+      });
+    });
+
+    const buf = fs.readFileSync(tmpFile);
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } finally {
+    if (fs.existsSync(tmpFile)) {
+      try { fs.unlinkSync(tmpFile); } catch (_) { }
+    }
+  }
+}
+
+function cleanNoEmDash(text) {
+  return String(text || '')
+    .replace(/\s*[—–]\s*/g, ', ')
+    .replace(/\s*--\s*/g, ', ')
+    .trim();
+}
+
+function extractCodeBlockOrPlain(sectionBody) {
+  const body = String(sectionBody || '').trim();
+  if (!body) return { angle: '', content: '' };
+  const codeMatch = body.match(/```(?:text|txt|markdown)?\r?\n([\s\S]*?)```/i);
+  if (codeMatch) {
+    const before = body.slice(0, codeMatch.index).trim();
+    const firstAngleLine = before.split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || '';
+    return {
+      angle: firstAngleLine,
+      content: codeMatch[1].trim(),
+    };
+  }
+  const lines = body.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (lines.length >= 3 && /^sudut\b/i.test(lines[0])) {
+    return {
+      angle: lines[0],
+      content: lines.slice(1).join('\n').trim(),
+    };
+  }
+  return {
+    angle: '',
+    content: lines.join('\n').trim(),
+  };
+}
+
+/**
+ * Parsing hasil teks terstruktur (=== PENGAMATAN ===, === HOOK 1..5 ===, === TAMPILAN STUDIO ===, === CAPTION ===).
+ */
+export function parseFrameAiResponse(rawText) {
+  const cleanedRaw = String(rawText || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/\r\n/g, '\n')
+    .trim();
+
+  const sections = new Map();
+  const headerRegex = /^={2,}\s*([A-Z0-9 _-]+?)\s*={2,}\s*$/gm;
+  const matches = [];
+  let m;
+  while ((m = headerRegex.exec(cleanedRaw)) !== null) {
+    matches.push({
+      name: m[1].trim().toUpperCase().replace(/\s+/g, ' '),
+      start: m.index,
+      bodyStart: m.index + m[0].length,
+    });
+  }
+
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i];
+    const nextStart = i + 1 < matches.length ? matches[i + 1].start : cleanedRaw.length;
+    sections.set(cur.name, cleanedRaw.slice(cur.bodyStart, nextStart).trim());
+  }
+
+  const observation = cleanNoEmDash(sections.get('PENGAMATAN') || '');
+
+  const hooks = [];
+  for (let idx = 1; idx <= 5; idx++) {
+    const rawSec = sections.get(`HOOK ${idx}`);
+    if (!rawSec) continue;
+    const { angle, content } = extractCodeBlockOrPlain(rawSec);
+    const cleanedHook = content
+      .split('\n')
+      .map(l => cleanNoEmDash(l))
+      .filter(Boolean)
+      .slice(0, 3)
+      .join('\n');
+    if (cleanedHook) {
+      hooks.push({
+        index: idx,
+        angle: angle || `Opsi Hook ${idx}`,
+        text: cleanedHook,
+      });
+    }
+  }
+
+  // Parse TAMPILAN STUDIO
+  const studioRaw = sections.get('TAMPILAN STUDIO') || '';
+  const bgMatch = studioRaw.match(/^Background\s*:\s*(.+)$/im);
+  const bgReasonMatch = studioRaw.match(/^Alasan background\s*:\s*(.+)$/im);
+  const styleMatch = studioRaw.match(/^Gaya tulisan\s*:\s*(.+)$/im);
+
+  const backgroundLabel = bgMatch ? bgMatch[1].trim().replace(/^\[|\]$/g, '') : '';
+  const backgroundReason = bgReasonMatch ? cleanNoEmDash(bgReasonMatch[1].trim()) : '';
+  const hookFontLabel = styleMatch ? styleMatch[1].trim().replace(/^\[|\]$/g, '') : '';
+
+  const bgPreset = BG_NAME_TO_PRESET.get(normalizeLookupKey(backgroundLabel)) || '';
+  const hookFont = STYLE_NAME_TO_ID.get(normalizeLookupKey(hookFontLabel)) || '';
+
+  // Parse CAPTION
+  const captionRaw = sections.get('CAPTION') || '';
+  const captionExtracted = extractCodeBlockOrPlain(captionRaw).content;
+  const caption = captionExtracted
+    .split('\n')
+    .map(line => line.replace(/\s*[—–]\s*/g, ', ').replace(/\s*--\s*/g, ', ').trimEnd())
+    .join('\n')
+    .trim();
+
+  const unclear =
+    hooks.length === 0 &&
+    /produk tidak jelas/i.test(cleanedRaw);
+
+  return {
+    observation,
+    hooks,
+    studio: {
+      backgroundLabel,
+      bgPreset,
+      backgroundReason,
+      hookFontLabel,
+      hookFont,
+    },
+    caption,
+    unclear,
+  };
+}
+
+function extractAssistantText(payload) {
+  const msg = payload?.choices?.[0]?.message;
+  if (!msg) return '';
+  if (typeof msg.content === 'string') return msg.content;
+  if (Array.isArray(msg.content)) {
+    return msg.content
+      .map(part => (typeof part === 'string' ? part : part?.text || ''))
+      .filter(Boolean)
+      .join('\n');
+  }
+  return '';
+}
+
+function parseSseChatCompletion(sseText) {
+  let content = '';
+  let resolvedModel = '';
+  let usage = null;
+  const lines = String(sseText || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) continue;
+    const payloadStr = line.slice(5).trim();
+    if (!payloadStr || payloadStr === '[DONE]') continue;
+    try {
+      const chunk = JSON.parse(payloadStr);
+      if (chunk?.model && !resolvedModel) resolvedModel = chunk.model;
+      if (chunk?.usage) usage = chunk.usage;
+      const delta = chunk?.choices?.[0]?.delta;
+      if (typeof delta?.content === 'string') {
+        content += delta.content;
+      } else if (Array.isArray(delta?.content)) {
+        for (const part of delta.content) {
+          if (typeof part === 'string') content += part;
+          else if (part?.text) content += part.text;
+        }
+      }
+    } catch (_) { }
+  }
+  return { content, model: resolvedModel, usage };
+}
+
+function formatProviderError(status, errBodyText, model) {
+  let msg = '';
+  try {
+    const parsed = JSON.parse(errBodyText);
+    msg = parsed?.error?.message || parsed?.message || '';
+  } catch (_) {
+    msg = String(errBodyText || '').slice(0, 220);
+  }
+
+  if (status === 401) {
+    return 'API Key OpenRouter tidak valid atau belum aktif. Cek ulang API Key di Pengaturan OpenRouter.';
+  }
+  if (status === 402) {
+    return `Saldo/kredit OpenRouter tidak mencukupi untuk model "${model}". Pastikan memakai model ":free".`;
+  }
+  if (status === 404) {
+    return `Model "${model}" tidak ditemukan di OpenRouter (${msg || '404'}). Cek ejaan Model ID di Pengaturan OpenRouter.`;
+  }
+  if (status === 429) {
+    return `Limit gratis OpenRouter sementara tercapai (429 Rate Limit). Tunggu sebentar lalu coba lagi.${msg ? ` Detail: ${msg}` : ''}`;
+  }
+  return `OpenRouter mengembalikan error ${status}: ${msg || 'Permintaan gagal.'}`;
+}
+
+/**
+ * Panggil OpenRouter Chat Completions API untuk Video Bingkai.
+ * Mendukung auto-fallback antar model :free (vision + teks) saat 429/404/kosong,
+ * serta pengaturan reasoning otomatis agar cepat (~6-8 detik) dan tidak terpotong.
+ */
+export async function generateFrameAiCopy({
+  apiKey,
+  baseUrl = DEFAULT_AI_BASE_URL,
+  model = DEFAULT_AI_MODEL,
+  promptText,
+  imageDataUrl = '',
+  onLog = () => { },
+}) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    throw new Error('API Key OpenRouter belum diisi. Buka Pengaturan OpenRouter lalu tempel API Key Anda.');
+  }
+  const cleanBase = String(baseUrl || DEFAULT_AI_BASE_URL).trim().replace(/\/+$/, '');
+  const primaryModel = String(model || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
+  const endpoint = `${cleanBase}/chat/completions`;
+
+  const isFreeModel = primaryModel.endsWith(':free') || primaryModel === 'openrouter/free';
+  const modelQueue = isFreeModel
+    ? [primaryModel, ...OPENROUTER_FREE_FALLBACK_MODELS.filter(m => m !== primaryModel)]
+    : [primaryModel];
+
+  const callOpenRouter = async (targetModel, attachImage, reasoningMode) => {
+    const userContent = attachImage && imageDataUrl
+      ? [
+        { type: 'text', text: promptText },
+        { type: 'image_url', image_url: { url: imageDataUrl } },
+      ]
+      : (imageDataUrl
+        ? `${promptText}\n\n(Catatan sistem: gambar tidak dapat dilampirkan pada rute model ini, fokus gunakan Nama/detail produk & Kategori di atas secara akurat tanpa mengarang klaim palsu.)`
+        : promptText);
+
+    const payload = {
+      model: targetModel,
+      temperature: 0.7,
+      max_tokens: reasoningMode === 'low' ? 3500 : 2400,
+      messages: [
+        { role: 'user', content: userContent },
+      ],
+    };
+    if (reasoningMode === 'off') {
+      payload.reasoning = { enabled: false };
+    } else if (reasoningMode === 'low') {
+      payload.reasoning = { effort: 'low' };
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 60000);
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${cleanKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'http://localhost:3100',
+          'X-Title': 'TikTok Affiliate Remotion Studio',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      const text = await resp.text();
+      if (!resp.ok) {
+        const err = new Error(formatProviderError(resp.status, text, targetModel));
+        err.status = resp.status;
+        err.rawBody = text;
+        throw err;
+      }
+
+      const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/event-stream') || /^data:/m.test(text)) {
+        const sse = parseSseChatCompletion(text);
+        return {
+          rawText: sse.content,
+          model: sse.model || targetModel,
+          usage: sse.usage,
+        };
+      }
+
+      const json = JSON.parse(text);
+      return {
+        rawText: extractAssistantText(json),
+        model: json.model || targetModel,
+        usage: json.usage || null,
+      };
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        const te = new Error(`Model "${targetModel}" melebihi batas waktu (60 detik).`);
+        te.status = 504;
+        throw te;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
+  let lastError = null;
+  for (let mIdx = 0; mIdx < modelQueue.length; mIdx++) {
+    const targetModel = modelQueue[mIdx];
+    let usedVision = Boolean(imageDataUrl);
+    let reasoningMode = /meta\/muse-ember/i.test(targetModel) ? 'low' : 'off';
+
+    onLog(`[AI HOOK] Memanggil OpenRouter: ${targetModel} (${usedVision ? 'vision + teks' : 'teks saja'})...`);
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const result = await callOpenRouter(targetModel, usedVision, reasoningMode);
+        const rawText = String(result?.rawText || '').trim();
+        if (!rawText) {
+          throw Object.assign(new Error(`Model "${targetModel}" mengembalikan respons kosong.`), { status: 502 });
+        }
+        const parsed = parseFrameAiResponse(rawText);
+        if (!parsed.hooks.length && !parsed.caption && !parsed.unclear && mIdx + 1 < modelQueue.length) {
+          throw Object.assign(new Error(`Format respons "${targetModel}" tidak lengkap.`), { status: 502 });
+        }
+        onLog(`[AI HOOK] Selesai! ${parsed.hooks.length} opsi hook & caption berhasil dibuat (${result.model || targetModel}).`);
+        return {
+          model: result.model || targetModel,
+          usedVision,
+          usage: result.usage || null,
+          rawText,
+          parsed,
+        };
+      } catch (err) {
+        lastError = err;
+        if (err?.status === 401 || err?.status === 402) {
+          throw err;
+        }
+        const rawLower = String(err?.rawBody || err?.message || '').toLowerCase();
+        const isReasoningMandatory =
+          reasoningMode === 'off' &&
+          (err?.status === 400 || err?.status === 422) &&
+          /reasoning/i.test(rawLower);
+        const isVisionRejected =
+          usedVision &&
+          (err?.status === 400 || err?.status === 422 || err?.status === 404) &&
+          /(image|vision|multimodal|media|unsupported|content.*string)/i.test(rawLower);
+
+        if (isReasoningMandatory) {
+          reasoningMode = 'low';
+          continue;
+        }
+        if (isVisionRejected) {
+          onLog(`[AI HOOK] ${targetModel} menolak gambar, coba ulang mode teks...`);
+          usedVision = false;
+          continue;
+        }
+        // 429 / 404 / 5xx / respons kosong -> lanjut ke model :free cadangan berikutnya
+        if (mIdx + 1 < modelQueue.length) {
+          onLog(`[AI HOOK] ${targetModel} gagal (${err.message}), otomatis beralih ke ${modelQueue[mIdx + 1]}...`);
+          break;
+        }
+        throw err;
+      }
+    }
+  }
+
+  throw lastError || new Error('Gagal generate hook & caption dari OpenRouter.');
+}
