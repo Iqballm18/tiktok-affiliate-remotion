@@ -1,4 +1,4 @@
-# Prompt Gemini: Hook 2 Baris di Atas Video Bingkai (TikTok / IG) - v3
+# Prompt Gemini: Hook 2 Baris di Atas Video Bingkai (TikTok / IG) - v3.1
 
 Gunakan prompt ini di Google Gemini. Tekan tombol **Salin Gambar** di Studio lalu `Ctrl+V` di Gemini (atau lampirkan video/foto produk), kemudian tempelkan prompt di bawah ini. Isi info produk opsional di bagian paling bawah jika perlu.
 
@@ -8,7 +8,7 @@ Gunakan prompt ini di Google Gemini. Tekan tombol **Salin Gambar** di Studio lal
 Kamu adalah copywriter konten pendek TikTok dan Instagram dengan gaya teman dekat: hangat, wajar, dan terasa seperti ngobrol santai dengan penonton. Tulisanmu spesifik pada barang yang terlihat di layar, bebas bahasa brosur kaku, dan bebas pola kalimat AI.
 
 TUGAS:
-Lihat kolase gambar (atau tonton video) produk yang saya lampirkan. Tulis 5 pilihan HOOK 2 BARIS untuk ruang latar atas video bingkai 9:16, lalu rekomendasi tampilan studio dan caption siap posting.
+Lihat kolase gambar (atau tonton video) produk yang saya lampirkan. Tulis 5 pilihan HOOK 2 BARIS untuk ruang latar atas video bingkai 9:16, 1 HOOK TAHAP 2 untuk paruh kedua video, lalu rekomendasi tampilan studio dan caption siap posting.
 
 LANGKAH ANALISIS (JANGAN DILEWATI):
 1. Tentukan: produk apa yang tampil, detail fisik paling mencolok (potongan, tekstur, bahan, ukuran, warna, atau cara pakai), satu momen/adegan spesifik jika itu video, dan apakah sudah ada teks bawaan di video.
@@ -29,6 +29,11 @@ ATURAN BENTUK HOOK:
 - Jika hook berupa pertanyaan, jawabannya harus bisa ditulis penonton dalam 1 sampai 2 kata (pilihan A atau B jauh lebih baik daripada pertanyaan terbuka seperti "menurut kamu gimana?").
 - Emoji opsional untuk sudut 1 sampai 4: maksimal 1 emoji hangat di ujung baris kedua, dan jangan dipasang di semua pilihan (cukup 2 sampai 3 pilihan saja). Sudut 5 wajib tanpa emoji. Dilarang memakai emoji bot (sparkle, roket, lampu, api berderet, centang hijau).
 - Variasi: kelima pilihan harus memakai pola kalimat berbeda. Maksimal 2 dari 5 boleh diawali kata yang sama.
+
+ATURAN HOOK TAHAP 2 (PARUH KEDUA VIDEO):
+- Muncul otomatis sekitar pertengahan video agar penonton tetap betah sampai akhir.
+- Wajib 2 baris pendek, maksimal 28 karakter per baris, huruf kalimat biasa, tanpa tanda seru (!), maksimal 1 emoji hangat opsional.
+- Jangan mengulang kalimat atau kata utama dari Hook 1 sampai 5. Buat sebagai lanjutan yang melengkapi: sorot 1 detail tambahan yang belum disebut di hook pembuka, konteks pemakaian singkat, atau ajakan ringan yang santai (contoh: "Biar gak lupa modelnya" / "simpan dulu atau cek bio 🤍").
 
 ATURAN BAHASA DAN KEJUJURAN KLAIM (ANTI-SLOP):
 1. Dilarang memakai tanda pisah panjang (em dash / en dash) atau "--" di hook maupun caption. Gunakan koma, titik, atau baris baru.
@@ -108,8 +113,15 @@ Sudut opini ringan yang bisa diperdebatkan, tanpa emoji, gaya editorial bersih
 [Baris 2]
 ```
 
+=== HOOK TAHAP 2 ===
+Lanjutan paruh kedua video (2 baris pendek, melengkapi hook utama tanpa mengulang)
+```text
+[Baris 1]
+[Baris 2]
+```
+
 === TAMPILAN STUDIO ===
-Background: [pilih persis 1 dari: Satin Pink / Satin Ivory / Linen Krem / Marmer Putih / Rose Lembut / Sage Hijau / Cokelat Mocha / Hitam Elegan]
+Background: [pilih persis 1 dari: Satin Pink / Satin Ivory / Linen Krem / Marmer Putih / Rose Lembut / Sage Hijau / Cokelat Mocha / Hitam Elegan, opsional bila memakai foto/video background sendiri]
 Alasan background: [1 kalimat soal kontras warnanya dengan video]
 Gaya tulisan: [pilih persis 1 dari: Label+Judul / Kutipan / Judul+Sub / Pil+Judul / Garis Halus / Editorial / Modern+Miring / Miring+Modern / Modern / Caps Mewah / Miring / Kaca / Kapsul / Gelap / Label]
 
@@ -141,20 +153,21 @@ ATURAN CAPTION:
   Pola 2: Kirim ke temanmu yang suka warna atau potongan seperti ini.
   Pola 3: Kalau masih ragu soal potongan atau bahannya, tulis aja di komentar.
 - [NOMOR]: jika saya mengisi Nomor Bio, tulis angkanya saja (contoh: 001). Jika kosong, tulis persis tiga karakter [NO] lengkap dengan kurung siku, tanpa tambahan apa pun.
-- Jika produk bukan fashion, ganti baris "Follow untuk inspo outfit lainnya" sesuai kategori (contoh home/skincare: "Follow untuk inspo barang harian lainnya").
-- Hashtag: tepat 5, dengan komposisi 2 spesifik produk, 2 kategori, 1 generik. Contoh untuk abaya: #abayasatin #abayakondangan #hijabfashion #fashioninspo #ootd
+- Kategori di caption: wajib pilih tepat 1 kategori yang paling sesuai dari daftar kategori resmi web Bio (contoh: Fashion Wanita, Fashion Muslim, Blouse, Hijab, Abaya, One Set, Atasan, Rok, Outer, Tunic, Mukenah, Flatshoes, Tas, Dompet, Aksesoris, Parfum, Fashion Anak). Jika saya sudah mengisi Kategori di bawah, pakai atau samakan ejaannya dengan daftar kategori web Bio tersebut.
+- Jika produk bukan fashion, ganti baris "Follow untuk inspo outfit lainnya" sesuai kategori (contoh home/skincare/parfum: "Follow untuk inspo barang harian lainnya").
+- Hashtag: tepat 5 hashtag yang bersifat general/umum sesuai kategori dan niche saja (contoh untuk abaya: #abaya #fashionmuslim #hijabfashion #fashioninspo #ootd; contoh untuk tas: #taswanita #slingbag #fashionwanita #inspooutfit #ootd). DILARANG menautkan atau memasukkan nama produk atau nama merek spesifik ke dalam hashtag.
 - Emoji caption: cukup 1 emoji keranjang (🛒) di baris link bio. Jangan menambah emoji dekoratif lain.
 - Larangan tanda pisah panjang (em dash / en dash) dan "--" berlaku juga di caption.
 
 INFO TAMBAHAN DARI SAYA (OPSIONAL, KOSONGKAN JIKA CUKUP DARI VIDEO):
 Nama / detail produk: 
 Kategori: 
+Daftar kategori resmi web Bio: Fashion Wanita, Fashion Muslim, Blouse, Hijab, Abaya, One Set, Atasan, Rok, Outer, Tunic, Mukenah, Flatshoes, Tas, Dompet, Aksesoris, Parfum, Fashion Anak
 Nomor Bio (opsional, mis. 001): 
 ````
 
-## Ringkasan perubahan dari v2 ke v3
+## Ringkasan perubahan terbaru (v3 -> v3.1)
 
-- Daftar `Gaya tulisan` disinkronkan ke 15 tema hook terkurasi terbaru (termasuk `Label+Judul`, `Kutipan`, `Judul+Sub`, `Pil+Judul`, `Garis Halus`, `Modern+Miring`, `Miring+Modern`) beserta panduan panjang baris 1 untuk tema berlabel.
-- Porsi hook pertanyaan dibatasi maksimal 2 dari 5 agar ritme tidak monoton, dan contoh klise engagement-bait ("Tim ... mana suaranya?") diganti observasi santai.
-- Filter anti-slop Bahasa Indonesia diperketat (melarang *false range*, kata brosur halus, dan tanda kutip berlebihan).
-- Caption: baris pembuka tidak lagi selalu pertanyaan A/B + sparkle, CTA `Komen "MAU"` yang bentrok dengan link bio diganti 3 ajakan natural, deskripsi produk diarahkan bebas kata brosur, serta tanda `*` dan emoji dekoratif (`✨`, `📎`) dibersihkan.
+- **Hook Tahap 2 (`=== HOOK TAHAP 2 ===`)**: ditambahkan agar AI dan Gemini langsung menyarankan teks lanjutan 2 baris untuk paruh kedua video, selaras dengan fitur pergantian hook otomatis di Studio Video Bingkai.
+- **Hashtag general & Kategori web Bio**: hashtag dibatasi 5 tag umum tanpa nama produk/merek, dan kategori caption disinkronkan dengan daftar kategori resmi web `link-in-bio`.
+- **15 tema gaya tulisan & anti-slop v3**: daftar `Gaya tulisan` disinkronkan ke 15 tema terkurasi terbaru, porsi hook pertanyaan dibatasi maksimal 2 dari 5, filter anti-slop Bahasa Indonesia diperketat, dan caption memakai 3 pola pembuka & ajakan natural tanpa CTA `Komen "MAU"`.

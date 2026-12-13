@@ -28,8 +28,13 @@ import { detectBestCoverFrame } from './scripts/smart-cover-frame.mjs';
 import {
   DEFAULT_AI_BASE_URL,
   DEFAULT_AI_MODEL,
+  DEFAULT_LINK_IN_BIO_CATEGORIES,
   maskApiKey,
   buildFrameTextOnlyPrompt,
+  normalizeBioCategory,
+  inferBioCategoryFromProduct,
+  applyBioCategoryToCaption,
+  sanitizeCaptionGeneralHashtags,
   applyVideoNoToCaption,
   generateFrameAiCopy,
 } from './scripts/frame-ai-helper.mjs';
@@ -501,6 +506,73 @@ function resolveSupabaseCredentials() {
     host,
     source: found.source,
   };
+}
+
+let cachedLinkInBioCategories = null;
+let cachedLinkInBioCategoriesAt = 0;
+const LINK_IN_BIO_CAT_TTL_MS = 5 * 60 * 1000;
+
+function resolveLinkInBioSupabaseCredentials() {
+  const envPaths = [
+    { source: 'link-in-bio/.env.local', file: path.resolve(__dirname, '../../link-in-bio/.env.local') },
+    { source: 'link-in-bio/.env', file: path.resolve(__dirname, '../../link-in-bio/.env') },
+    { source: 'link-in-bio/.env.local', file: path.resolve(__dirname, '../link-in-bio/.env.local') },
+  ];
+  for (const ep of envPaths) {
+    const parsed = parseSimpleEnvFile(ep.file);
+    const url = parsed.VITE_SUPABASE_URL || parsed.SUPABASE_URL || parsed.NEXT_PUBLIC_SUPABASE_URL || '';
+    const anonKey = parsed.VITE_SUPABASE_ANON_KEY || parsed.SUPABASE_ANON_KEY || parsed.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+    if (url && anonKey) {
+      return {
+        configured: true,
+        url: String(url).trim().replace(/\/+$/, ''),
+        anonKey: String(anonKey).trim(),
+        source: ep.source,
+      };
+    }
+  }
+  return resolveSupabaseCredentials();
+}
+
+async function fetchLinkInBioCategories({ force = false } = {}) {
+  if (!force && cachedLinkInBioCategories && (Date.now() - cachedLinkInBioCategoriesAt) < LINK_IN_BIO_CAT_TTL_MS) {
+    return cachedLinkInBioCategories;
+  }
+  const creds = resolveLinkInBioSupabaseCredentials();
+  if (!creds.configured) {
+    return { categories: [...DEFAULT_LINK_IN_BIO_CATEGORIES], source: 'default' };
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const resp = await fetch(`${creds.url}/rest/v1/spills?select=category&order=id.asc`, {
+      headers: {
+        apikey: creds.anonKey,
+        Authorization: `Bearer ${creds.anonKey}`,
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (resp.ok) {
+      const rows = await resp.json();
+      const seen = new Set();
+      const list = [];
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const c = String(row?.category || '').trim();
+        if (c && !seen.has(c.toLowerCase())) {
+          seen.add(c.toLowerCase());
+          list.push(c);
+        }
+      }
+      if (list.length > 0) {
+        const payload = { categories: list, source: `supabase:${creds.source}` };
+        cachedLinkInBioCategories = payload;
+        cachedLinkInBioCategoriesAt = Date.now();
+        return payload;
+      }
+    }
+  } catch (_) { }
+  return { categories: [...DEFAULT_LINK_IN_BIO_CATEGORIES], source: 'fallback' };
 }
 
 function parseRenderedVideoFilename(filename) {
@@ -1639,12 +1711,19 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname.startsWith('/api/frame-projects/') && req.method === 'POST') {
-    const id = pathname.replace('/api/frame-projects/', '');
+    const id = decodeURIComponent(pathname.replace('/api/frame-projects/', ''));
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
       try {
         const projectData = JSON.parse(body || '{}');
+        const payloadId = String(projectData?.id || '').trim();
+        if (payloadId && payloadId !== id) {
+          appendLog(`[SAFETY] Menolak penimpaan silang proyek bingkai: payload "${payloadId}" mencoba menimpa "${id}".`);
+          res.writeHead(409, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: `ID proyek tidak cocok (${payloadId} != ${id}), penyimpanan dibatalkan untuk melindungi proyek.` }));
+          return;
+        }
         const saved = saveFrameProject(id, projectData);
         appendLog(`[BINGKAI] Berhasil menyimpan proyek '${projectData.name || saved.id}' (${saved.filePath})`);
         fileWatcher.notifyFileChange('frame_projects', saved.id);
@@ -1725,12 +1804,14 @@ const server = http.createServer(async (req, res) => {
           promptText = m ? m[1].trim() : md.trim();
         }
         if (promptText) {
+          const { categories: bioCats } = await fetchLinkInBioCategories();
           const cleanName = String(productName || '').trim();
-          const cleanCat = String(category || '').trim();
+          const cleanCat = normalizeBioCategory(category, bioCats) || String(category || '').trim();
           const cleanNo = String(spillId || '').trim();
           promptText = promptText
             .replace(/^Nama \/ detail produk:.*$/m, `Nama / detail produk: ${cleanName}`)
             .replace(/^Kategori:.*$/m, `Kategori: ${cleanCat}`)
+            .replace(/^Daftar kategori resmi web Bio:.*$/m, `Daftar kategori resmi web Bio: ${bioCats.join(', ')}`)
             .replace(/^Nomor Bio \(opsional, mis\. 001\):.*$/m, `Nomor Bio (opsional, mis. 001): ${cleanNo}`);
         }
 
@@ -1747,6 +1828,25 @@ const server = http.createServer(async (req, res) => {
         }
       }
     });
+    return;
+  }
+
+  // 4c-0b2. API: Ambil Daftar Kategori Resmi dari Web Link-in-Bio (Supabase public.spills + cache 5 menit)
+  if (pathname === '/api/link-in-bio/categories' && req.method === 'GET') {
+    fetchLinkInBioCategories({ force: urlObj.searchParams.get('refresh') === '1' })
+      .then((info) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, ...info }));
+      })
+      .catch((err) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          categories: DEFAULT_LINK_IN_BIO_CATEGORIES,
+          source: 'fallback',
+          warning: err.message,
+        }));
+      });
     return;
   }
 
@@ -1845,13 +1945,16 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
+        const { categories: bioCategories } = await fetchLinkInBioCategories();
+        const normalizedInputCat = normalizeBioCategory(cleanCategory, bioCategories) || inferBioCategoryFromProduct(cleanName, bioCategories) || cleanCategory;
         const effectiveNo = String(videoNo || spillId || '').trim();
         const promptText = buildFrameTextOnlyPrompt({
           docsDir: path.join(__dirname, 'docs'),
           productName: cleanName,
-          category: cleanCategory,
+          category: normalizedInputCat,
           videoNo: effectiveNo,
           extraNotes,
+          allowedCategories: bioCategories,
         });
 
         const result = await generateFrameAiCopy({
@@ -1863,14 +1966,35 @@ const server = http.createServer(async (req, res) => {
           onLog: appendLog,
         });
 
-        if (effectiveNo && result?.parsed?.caption) {
-          result.parsed.caption = applyVideoNoToCaption(result.parsed.caption, effectiveNo);
+        const resolvedCategory =
+          normalizeBioCategory(normalizedInputCat, bioCategories) ||
+          normalizeBioCategory(result?.parsed?.detectedCategory, bioCategories) ||
+          inferBioCategoryFromProduct(cleanName, bioCategories) ||
+          result?.parsed?.detectedCategory ||
+          cleanCategory ||
+          '';
+
+        if (result?.parsed?.caption) {
+          if (effectiveNo) {
+            result.parsed.caption = applyVideoNoToCaption(result.parsed.caption, effectiveNo);
+          }
+          if (resolvedCategory) {
+            result.parsed.caption = applyBioCategoryToCaption(result.parsed.caption, resolvedCategory);
+          }
+          result.parsed.caption = sanitizeCaptionGeneralHashtags(
+            result.parsed.caption,
+            cleanName,
+            resolvedCategory || cleanCategory
+          );
+          result.parsed.detectedCategory = resolvedCategory;
         }
 
         sendJson(200, {
           success: true,
           model: result.model,
           videoNo: effectiveNo,
+          resolvedCategory,
+          categories: bioCategories,
           parsed: result.parsed,
           rawText: result.rawText,
           usage: result.usage,
@@ -1880,6 +2004,148 @@ const server = http.createServer(async (req, res) => {
         sendJson(err?.status && err.status >= 400 && err.status < 600 ? err.status : 500, {
           error: err.message,
         });
+      }
+    });
+    return;
+  }
+
+  // 4c-00. API: Buat Video Background Smooth Loop (Crossfade atau Boomerang via FFmpeg)
+  if (pathname === '/api/frame/make-smooth-bg' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', async () => {
+      const sendJson = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(obj));
+      };
+      let tempOutFullPath = '';
+      try {
+        const parsedBody = JSON.parse(body || '{}');
+        const bgSrc = parsedBody.bgSrc || parsedBody.file || '';
+        const mode = parsedBody.mode === 'boomerang' ? 'boomerang' : 'crossfade';
+        const slowMo = Boolean(parsedBody.slowMo);
+        const slowFactor = slowMo ? 1.35 : 1.0;
+
+        const inputPath = resolvePublicFilePath(bgSrc);
+        if (!bgSrc || !inputPath || !fs.existsSync(inputPath)) {
+          sendJson(404, { error: 'File video background tidak ditemukan.' });
+          return;
+        }
+        if (!/\.(mp4|mov|webm|mkv)$/i.test(inputPath)) {
+          sendJson(400, { error: 'File yang dipilih bukan video (.mp4/.mov/.webm/.mkv).' });
+          return;
+        }
+
+        const startTime = Date.now();
+        const rawDur = getVideoDurationSec(path.relative(PUBLIC_DIR, inputPath).replace(/\\/g, '/'));
+        if (!rawDur || rawDur <= 0.5) {
+          sendJson(400, { error: 'Durasi video terlalu pendek atau gagal dibaca.' });
+          return;
+        }
+
+        const maxInputSec = mode === 'boomerang' ? 10 : 20;
+        const clippedRawDur = Math.min(rawDur, maxInputSec);
+        const effDur = clippedRawDur * slowFactor;
+
+        if (mode === 'crossfade' && effDur < 2.2) {
+          sendJson(400, {
+            error: `Durasi video terlalu pendek (${effDur.toFixed(1)}s) untuk Crossfade. Gunakan mode Boomerang atau aktifkan Slow 0.75x.`,
+          });
+          return;
+        }
+
+        fs.mkdirSync(FRAME_BACKGROUNDS_DIR, { recursive: true });
+        const origBase = path.basename(inputPath, path.extname(inputPath))
+          .replace(/(_loop_xfade|_loop_boomerang)(_slow)?$/i, '')
+          .replace(/[^a-zA-Z0-9_-]/g, '_')
+          .slice(0, 64) || 'bg_video';
+        const modeTag = mode === 'boomerang' ? 'loop_boomerang' : 'loop_xfade';
+        const slowTag = slowMo ? '_slow' : '';
+        const outBaseName = `${origBase}_${modeTag}${slowTag}.mp4`;
+        const outFullPath = path.join(FRAME_BACKGROUNDS_DIR, outBaseName);
+        tempOutFullPath = path.join(FRAME_BACKGROUNDS_DIR, `${origBase}_${modeTag}${slowTag}.${Date.now()}.tmp.mp4`);
+        const relOut = path.relative(PUBLIC_DIR, outFullPath).replace(/\\/g, '/');
+
+        const ptsPrefix = slowMo ? `setpts=${slowFactor}*PTS,` : '';
+        const scaleNorm = `${ptsPrefix}fps=30,scale='min(1080,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p`;
+
+        let filterComplex = '';
+        let ffInputArgs = [];
+        if (mode === 'crossfade') {
+          const safeDur = Math.max(2.0, effDur - 0.12);
+          const fadeSec = Math.min(1.0, Math.max(0.45, Math.round(safeDur * 0.22 * 100) / 100));
+          const offset = Math.max(0.2, Math.round((safeDur - 2 * fadeSec) * 1000) / 1000);
+          const endTrim = Math.max(0.5, safeDur - fadeSec - (1 / 30));
+          // Gunakan dual input + fps=30 SETELAH setpts agar xfade menerima CFR konstan tanpa deadlock buffer
+          const inputClipArgs = rawDur > maxInputSec ? ['-t', String(maxInputSec), '-i', inputPath] : ['-i', inputPath];
+          ffInputArgs = [...inputClipArgs, ...inputClipArgs];
+          filterComplex =
+            `[0:v]${scaleNorm},trim=start=${fadeSec.toFixed(3)}:end=${safeDur.toFixed(3)},setpts=PTS-STARTPTS,fps=30,settb=AVTB[body];` +
+            `[1:v]${scaleNorm},trim=start=0:end=${fadeSec.toFixed(3)},setpts=PTS-STARTPTS,fps=30,settb=AVTB[head];` +
+            `[body][head]xfade=transition=fade:duration=${fadeSec.toFixed(3)}:offset=${offset.toFixed(3)},` +
+            `trim=start=0:end=${endTrim.toFixed(3)},setpts=PTS-STARTPTS,fps=30,format=yuv420p[outv]`;
+        } else {
+          // Boomerang: maju -> mundur (buang 1 frame duplikat di titik balik agar transisi mulus)
+          ffInputArgs = rawDur > maxInputSec ? ['-t', String(maxInputSec), '-i', inputPath] : ['-i', inputPath];
+          filterComplex =
+            `[0:v]${scaleNorm},split=2[fwd][rev_in];` +
+            `[rev_in]reverse,trim=start_frame=1,setpts=PTS-STARTPTS[rev];` +
+            `[fwd][rev]concat=n=2:v=1:a=0,fps=30,format=yuv420p[outv]`;
+        }
+
+        const ffArgs = [
+          '-y',
+          ...ffInputArgs,
+          '-filter_complex', filterComplex,
+          '-map', '[outv]',
+          '-an',
+          '-c:v', 'libx264',
+          '-preset', 'fast',
+          '-crf', '19',
+          '-pix_fmt', 'yuv420p',
+          '-movflags', '+faststart',
+          tempOutFullPath,
+        ];
+
+        await new Promise((resolve, reject) => {
+          execFile('ffmpeg', ffArgs, { windowsHide: true, maxBuffer: 10 * 1024 * 1024 }, (err, _stdout, stderr) => {
+            if (err) {
+              const tail = String(stderr || err.message || '').trim().split(/\r?\n/).slice(-4).join(' | ');
+              return reject(new Error(`FFmpeg gagal membuat loop halus: ${tail}`));
+            }
+            resolve();
+          });
+        });
+
+        if (!fs.existsSync(tempOutFullPath) || fs.statSync(tempOutFullPath).size < 1024) {
+          throw new Error('File hasil loop kosong atau tidak valid.');
+        }
+
+        if (fs.existsSync(outFullPath)) {
+          await unlinkWithRetry(outFullPath);
+        }
+        fs.renameSync(tempOutFullPath, outFullPath);
+        tempOutFullPath = '';
+
+        const outDur = getVideoDurationSec(relOut);
+        const sizeMB = Math.round((fs.statSync(outFullPath).size / (1024 * 1024)) * 100) / 100;
+        const elapsedSec = Math.round(((Date.now() - startTime) / 1000) * 10) / 10;
+
+        sendJson(200, {
+          ok: true,
+          filename: relOut,
+          displayName: outBaseName,
+          mode,
+          slowMo,
+          durationSec: outDur ? Math.round(outDur * 10) / 10 : null,
+          sizeMB,
+          elapsedSec,
+        });
+      } catch (err) {
+        if (tempOutFullPath && fs.existsSync(tempOutFullPath)) {
+          try { fs.unlinkSync(tempOutFullPath); } catch (_) { }
+        }
+        sendJson(500, { error: err.message || 'Gagal memproses video background loop halus.' });
       }
     });
     return;
@@ -2795,38 +3061,52 @@ const server = http.createServer(async (req, res) => {
         }
       };
 
+      const bgVideos = [];
+
       if (isFrameModeQuery) {
         // MODE 2 (Video Bingkai):
         // - Video utama tetap terisolasi per proyek (frame-studio/<id>/) agar tidak tercampur produk lain
-        // - Foto Background Sendiri bersifat BERSAMA untuk seluruh proyek (frame-backgrounds/ + foto lama di frame-studio/*/)
+        // - Foto & Video Background Sendiri bersifat BERSAMA untuk seluruh proyek (frame-backgrounds/ + foto lama di frame-studio/*/)
         if (safeFrameProjectId) {
           const frameProjDir = path.join(FRAME_STUDIO_PUBLIC_DIR, safeFrameProjectId);
           scanDir(frameProjDir, `frame-studio/${safeFrameProjectId}`, '');
         }
         const seenImgNames = new Set(images.map(i => i.name));
-        const collectSharedBgImages = (dirPath, relPrefix) => {
+        const seenBgVidNames = new Set();
+        const collectSharedBgMedia = (dirPath, relPrefix, includeVideos = false) => {
           if (!fs.existsSync(dirPath)) return;
           for (const f of fs.readdirSync(dirPath)) {
             const fullPath = path.join(dirPath, f);
             try {
               if (fs.statSync(fullPath).isDirectory()) continue;
             } catch (_) { continue; }
-            if (!/\.(jpe?g|png|webp)$/i.test(f)) continue;
             const relName = `${relPrefix}/${f}`;
-            if (seenImgNames.has(relName)) continue;
-            seenImgNames.add(relName);
-            images.push({ name: relName, displayName: f, scope: 'shared-bg' });
+            if (/\.(jpe?g|png|webp)$/i.test(f)) {
+              if (seenImgNames.has(relName)) continue;
+              seenImgNames.add(relName);
+              images.push({ name: relName, displayName: f, scope: 'shared-bg' });
+            } else if (includeVideos && /\.(mp4|mov|webm|mkv)$/i.test(f)) {
+              if (seenBgVidNames.has(relName)) continue;
+              seenBgVidNames.add(relName);
+              const dur = getVideoDurationSec(relName);
+              bgVideos.push({
+                name: relName,
+                displayName: f,
+                durationSec: dur ? Math.round(dur * 10) / 10 : null,
+                scope: 'shared-bg',
+              });
+            }
           }
         };
-        // 1) Folder background bersama baru (public/frame-backgrounds/)
-        collectSharedBgImages(FRAME_BACKGROUNDS_DIR, 'frame-backgrounds');
+        // 1) Folder background bersama (public/frame-backgrounds/ — mendukung foto & video looping)
+        collectSharedBgMedia(FRAME_BACKGROUNDS_DIR, 'frame-backgrounds', true);
         // 2) Foto background lama yang sudah terlanjur diupload di folder proyek lain (public/frame-studio/*/)
         if (fs.existsSync(FRAME_STUDIO_PUBLIC_DIR)) {
           for (const sub of fs.readdirSync(FRAME_STUDIO_PUBLIC_DIR)) {
             const subPath = path.join(FRAME_STUDIO_PUBLIC_DIR, sub);
             try {
               if (fs.statSync(subPath).isDirectory()) {
-                collectSharedBgImages(subPath, `frame-studio/${sub}`);
+                collectSharedBgMedia(subPath, `frame-studio/${sub}`, false);
               }
             } catch (_) { }
           }
@@ -2872,7 +3152,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ voiceOvers, videos, transcripts, bgms, images, backgrounds }));
+      res.end(JSON.stringify({ voiceOvers, videos, transcripts, bgms, images, backgrounds, bgVideos }));
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: err.message }));

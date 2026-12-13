@@ -834,18 +834,30 @@ export function resolveFrameVariantProps(project, variantKey = 'v1', options = {
     delete props.bgPresetImageSrc;
   }
 
-  // Validasi custom background image/video
+  // Validasi custom background image/video (mendukung video latar berulang / looping)
   if (props.bgMode === 'custom_image' || props.bgMode === 'custom_video') {
     const resolvedCustomBg = resolvePublicAsset(props.bgCustomSrc);
     if (resolvedCustomBg) {
       props.bgCustomSrc = resolvedCustomBg.relative;
+      if (/\.(mp4|mov|webm|mkv)$/i.test(resolvedCustomBg.relative)) {
+        props.bgMode = 'custom_video';
+        const bgDur = getVideoDurationSec(resolvedCustomBg.relative);
+        if (bgDur && bgDur > 0) {
+          props.bgCustomDurationSec = Math.round(bgDur * 100) / 100;
+        }
+      } else {
+        props.bgMode = 'custom_image';
+        delete props.bgCustomDurationSec;
+      }
     } else {
       console.warn(`[FRAME STUDIO] Background kustom '${props.bgCustomSrc}' tidak ditemukan, kembali ke preset.`);
       props.bgMode = 'preset';
       delete props.bgCustomSrc;
+      delete props.bgCustomDurationSec;
     }
   } else {
     delete props.bgCustomSrc;
+    delete props.bgCustomDurationSec;
   }
 
   // Validasi BGM opsional
@@ -860,6 +872,19 @@ export function resolveFrameVariantProps(project, variantKey = 'v1', options = {
     delete props.bgmTrack;
   }
 
+  // Otomatis isi nomor 3 digit video (untuk CTA Nomor Bio & Polaroid)
+  let resolvedVideoNo = String(props.videoNo || project?.spillId || '').trim();
+  if (!resolvedVideoNo && project?.id) {
+    try {
+      const allFrame = listFrameProjects();
+      const idx = allFrame.findIndex(p => p.id === project.id);
+      if (idx >= 0) resolvedVideoNo = String(idx + 1).padStart(3, '0');
+    } catch (_) { }
+  }
+  if (resolvedVideoNo) {
+    props.videoNo = resolvedVideoNo;
+  }
+
   // Hapus properti metadata non-schema sebelum masuk ke Remotion
   delete props.title;
   delete props.tiktokCaption;
@@ -870,7 +895,9 @@ export function resolveFrameVariantProps(project, variantKey = 'v1', options = {
     props.renderMode = options.renderMode;
   }
 
-  const totalClipsSec = Math.max(1, props.endSec - props.startSec);
+  const playbackRate = Math.min(1.5, Math.max(0.75, Number(props.playbackRate) || 1));
+  props.playbackRate = playbackRate;
+  const totalClipsSec = Math.max(1, (props.endSec - props.startSec) / playbackRate);
   const durationInFrames = options.renderMode === 'cover'
     ? 1
     : Math.max(1, Math.round(totalClipsSec * fps));

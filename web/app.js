@@ -36,6 +36,7 @@
     frameAssets: {
       videos: [],
       images: [],
+      bgVideos: [],
       bgms: []
     }
   };
@@ -10499,6 +10500,7 @@
       state.frameAssets = {
         videos: Array.isArray(data.videos) ? data.videos : [],
         images: Array.isArray(data.images) ? data.images : [],
+        bgVideos: Array.isArray(data.bgVideos) ? data.bgVideos : [],
         bgms: Array.isArray(data.bgms) ? data.bgms : [],
       };
     } catch (_) { }
@@ -10511,6 +10513,7 @@
     // Gunakan HANYA state.frameAssets milik proyek bingkai aktif, jangan pernah mencampur state.assets dari Mode 1!
     const videos = state.frameAssets?.videos || [];
     const images = state.frameAssets?.images || [];
+    const bgVideos = state.frameAssets?.bgVideos || [];
     const bgms = state.frameAssets?.bgms || [];
 
     if (selVid) {
@@ -10532,17 +10535,21 @@
     }
 
     if (selBg) {
-      selBg.innerHTML = '<option value="">Pilih foto (.jpg/.png/.webp) atau video (.mp4)...</option>';
+      selBg.innerHTML = '<option value="">Pilih foto (.jpg/.png/.webp) atau video (.mp4/.mov/.webm)...</option>';
       images.forEach(img => {
         const opt = document.createElement('option');
         opt.value = img.name;
         opt.textContent = `Foto · ${img.displayName || img.name}`;
         selBg.appendChild(opt);
       });
-      videos.forEach(v => {
+      const seenBgVidOpt = new Set();
+      [...bgVideos, ...videos].forEach(v => {
+        if (!v?.name || seenBgVidOpt.has(v.name)) return;
+        seenBgVidOpt.add(v.name);
         const opt = document.createElement('option');
         opt.value = v.name;
-        opt.textContent = `Video · ${v.displayName || v.name}`;
+        const durTxt = v.durationSec ? ` (${v.durationSec}s · Loop)` : ' (Loop)';
+        opt.textContent = `Video · ${v.displayName || v.name}${durTxt}`;
         selBg.appendChild(opt);
       });
       const targetBg = state.currentFrameProject?.variants?.[state.activeFrameVariantKey]?.bgCustomSrc || '';
@@ -10569,20 +10576,21 @@
     const gallery = $('frameCustomBgGallery');
     if (!gallery) return;
     const images = state.frameAssets?.images || [];
+    const bgVideos = state.frameAssets?.bgVideos || [];
     const videos = state.frameAssets?.videos || [];
     const activeVal = selectedRel || $('selectFrameCustomBg')?.value || '';
 
     gallery.innerHTML = '';
 
-    // Tile 1: Tombol + Upload Foto Sendiri
+    // Tile 1: Tombol + Upload Foto / Video Latar
     const uploadBtn = document.createElement('button');
     uploadBtn.type = 'button';
     uploadBtn.className = 'frame-bg-upload-tile';
     uploadBtn.id = 'btnFrameUploadBgTile';
-    uploadBtn.title = 'Unggah foto atau video latar baru';
+    uploadBtn.title = 'Unggah foto (.jpg/.png/.webp) atau video latar (.mp4/.mov/.webm, otomatis looping)';
     uploadBtn.innerHTML = `
       <svg class="ic" style="width: 18px; height: 18px;" aria-hidden="true"><use href="#i-upload"></use></svg>
-      <span>Upload Foto</span>
+      <span>Upload Foto/Video</span>
     `;
     uploadBtn.addEventListener('click', () => $('frameBgUploadInput')?.click());
     gallery.appendChild(uploadBtn);
@@ -10605,25 +10613,49 @@
       gallery.appendChild(card);
     });
 
-    // Tile Video (jika ingin pakai video sebagai background)
-    videos.forEach(v => {
+    // Tile Video (video background bersama di frame-backgrounds/ + video proyek, otomatis looping)
+    const seenBgVids = new Set();
+    [...bgVideos, ...videos].forEach(v => {
+      if (!v?.name || seenBgVids.has(v.name)) return;
+      seenBgVids.add(v.name);
       const card = document.createElement('div');
       card.setAttribute('role', 'option');
       card.setAttribute('tabindex', '0');
       card.setAttribute('aria-selected', v.name === activeVal ? 'true' : 'false');
       card.className = `frame-bg-gallery-item${v.name === activeVal ? ' active' : ''}`;
       card.dataset.bgsrc = v.name;
-      card.title = `Video: ${v.displayName || v.name}`;
+      const durInfo = v.durationSec ? ` (${v.durationSec}s · Loop otomatis)` : ' (Loop otomatis)';
+      card.title = `Video Latar: ${v.displayName || v.name}${durInfo}`;
       const url = `/public/${encodePublicPath(v.name)}`;
       const canDeleteBgVid = String(v.name || '').startsWith('frame-backgrounds/');
+      const isBoom = /_loop_boomerang/i.test(v.name || '');
+      const isXfade = /_loop_xfade/i.test(v.name || '');
+      const tagPrefix = isBoom ? 'Boomerang' : (isXfade ? 'Crossfade' : 'Loop');
+      const badgeText = v.durationSec ? `${tagPrefix} · ${v.durationSec}s` : `Video · ${tagPrefix}`;
       card.innerHTML = `
         <video src="${escapeHtml(url)}#t=0.5" muted playsinline preload="metadata"></video>
         ${canDeleteBgVid ? `<button type="button" class="frame-bg-gallery-del" data-delbg="${escapeHtml(v.name)}" title="Hapus video latar ini" aria-label="Hapus ${escapeHtml(v.displayName || v.name)}">&times;</button>` : ''}
-        <span class="frame-bg-gallery-badge">Video</span>
+        <span class="frame-bg-gallery-badge">${escapeHtml(badgeText)}</span>
         <span class="frame-bg-gallery-check" aria-hidden="true">✓</span>
       `;
       gallery.appendChild(card);
     });
+
+    const smoothBar = $('frameBgSmoothBar');
+    if (smoothBar) {
+      const isVidSelected = /\.(mp4|mov|webm|mkv)$/i.test(activeVal);
+      smoothBar.style.display = isVidSelected ? 'flex' : 'none';
+      const statusEl = $('frameBgSmoothStatus');
+      if (statusEl && !smoothBar.dataset.busy) {
+        if (/_loop_boomerang/i.test(activeVal)) {
+          statusEl.textContent = 'Aktif: Boomerang halus';
+        } else if (/_loop_xfade/i.test(activeVal)) {
+          statusEl.textContent = 'Aktif: Crossfade halus';
+        } else {
+          statusEl.textContent = isVidSelected ? 'Pilih mode agar transisi tidak patah' : '';
+        }
+      }
+    }
   }
 
   function syncFrameHookStyleChips(activeStyle = '') {
@@ -10644,7 +10676,7 @@
     });
   }
 
-  async function loadFrameProjectsList({ preserveActive = false } = {}) {
+  async function loadFrameProjectsList({ preserveActive = false, targetId = '' } = {}) {
     try {
       const res = await fetch('/api/frame-projects');
       if (!res.ok) return;
@@ -10664,14 +10696,19 @@
       }
 
       if (state.frameProjects.length > 0) {
-        const wantedId = (preserveActive && state.activeFrameProjectId && state.frameProjects.some(p => p.id === state.activeFrameProjectId))
-          ? state.activeFrameProjectId
-          : state.frameProjects[state.frameProjects.length - 1].id;
+        let wantedId = '';
+        if (targetId && state.frameProjects.some(p => p.id === targetId)) {
+          wantedId = targetId;
+        } else if (preserveActive && state.activeFrameProjectId && state.frameProjects.some(p => p.id === state.activeFrameProjectId)) {
+          wantedId = state.activeFrameProjectId;
+        } else {
+          wantedId = state.frameProjects[state.frameProjects.length - 1].id;
+        }
         if (sel) {
           sel.value = wantedId;
           syncSelectUi(sel);
         }
-        if (!preserveActive || !state.currentFrameProject || state.activeFrameProjectId !== wantedId) {
+        if (!preserveActive || !state.currentFrameProject || state.currentFrameProject.id !== wantedId || state.activeFrameProjectId !== wantedId) {
           await selectFrameProjectById(wantedId);
         }
       }
@@ -10811,16 +10848,20 @@
     });
   }
 
+  let frameProjectLoadSeq = 0;
+
   async function selectFrameProjectById(id) {
     if (!id) return;
     if (frameAutoSaveTimer) {
-      const prevId = state.activeFrameProjectId;
+      const prevId = state.currentFrameProject?.id || state.activeFrameProjectId;
       clearTimeout(frameAutoSaveTimer);
       frameAutoSaveTimer = null;
-      if (prevId && prevId !== id && state.currentFrameProject) {
+      if (prevId && prevId !== id && !isLoadingFrameForm && state.currentFrameProject && state.currentFrameProject.id === state.activeFrameProjectId) {
         await saveCurrentFrameProjectNow({ silent: true });
       }
     }
+    const mySeq = ++frameProjectLoadSeq;
+    isLoadingFrameForm = true;
     const banner = $('frameDownloadBanner');
     if (banner) banner.style.display = 'none';
     if ($('frameResultCard')) $('frameResultCard').style.display = 'none';
@@ -10829,13 +10870,14 @@
       const res = await fetch(`/api/frame-projects/${encodeURIComponent(id)}`);
       if (!res.ok) throw new Error('Proyek bingkai tidak ditemukan');
       const proj = await res.json();
-      state.activeFrameProjectId = proj.id;
-      state.currentFrameProject = proj;
+      if (mySeq !== frameProjectLoadSeq) return;
+
       if (!proj.variants?.v1) proj.variants = { v1: {}, v2: {} };
       if (!proj.variants.v2) proj.variants.v2 = JSON.parse(JSON.stringify(proj.variants.v1));
 
-      // Muat daftar video & foto background proyek ini, lalu isi <select> sebelum mengisi form
+      // Muat daftar video & foto background proyek ini sebelum memindahkan active state & form
       await loadFrameAssets(proj.id);
+      if (mySeq !== frameProjectLoadSeq) return;
 
       // Bersihkan referensi video lama dari Mode 1 (products/...) bila sempat tersimpan sebelumnya
       if (String(proj.videoSource || '').startsWith('products/')) {
@@ -10847,6 +10889,8 @@
         }
       });
 
+      state.activeFrameProjectId = proj.id;
+      state.currentFrameProject = proj;
       populateFrameAssetSelectors();
 
       const sel = $('selectFrameProject');
@@ -10859,7 +10903,13 @@
       renderFrameQuickSwitchBar();
       syncFrameRenderButtonUI();
     } catch (err) {
-      showToast({ type: 'error', title: 'Gagal Memuat Proyek Bingkai', message: err.message });
+      if (mySeq === frameProjectLoadSeq) {
+        showToast({ type: 'error', title: 'Gagal Memuat Proyek Bingkai', message: err.message });
+      }
+    } finally {
+      if (mySeq === frameProjectLoadSeq) {
+        isLoadingFrameForm = false;
+      }
     }
   }
 
@@ -10888,10 +10938,21 @@
   const FRAME_AUTO_ENHANCE_MODE_KEY = 'studio.frameAutoEnhanceMode';
   const FRAME_AUTO_DRIVE_KEY = 'studio.frameAutoUploadDrive';
   const FRAME_DEFAULT_STYLE_KEY = 'studio.frameDefaultStyleV1';
+  const FRAME_VIDEO_FILTER_CSS = {
+    none: 'none',
+    clean_bright: 'brightness(1.06) contrast(1.04) saturate(1.06)',
+    warm_editorial: 'brightness(1.03) contrast(1.04) saturate(1.08) sepia(0.11)',
+    soft_film: 'brightness(1.04) contrast(0.96) saturate(0.94) sepia(0.08)',
+    vivid_crisp: 'brightness(1.02) contrast(1.09) saturate(1.16)',
+  };
+  let frameLiveShowingHook2 = false;
+  let frameLivePreviewCtaForceUntil = 0;
+
   const FRAME_DEFAULT_STYLE_FIELDS = [
-    'bgMode', 'bgPreset', 'bgCustomSrc', 'bgDimOpacity',
+    'bgMode', 'bgPreset', 'bgCustomSrc', 'bgDimOpacity', 'bgMotion',
     'hookFont', 'hookColor', 'hookAccentColor', 'hookSize', 'hookAnimation',
-    'frameWidthPct', 'frameAspect', 'frameRadius', 'frameBorder', 'frameShadow', 'frameOffsetY',
+    'frameWidthPct', 'frameAspect', 'frameRadius', 'frameBorder', 'frameShadow', 'frameOffsetY', 'showProgressBar',
+    'videoFilter', 'playbackRate', 'showEndingCta', 'endingCtaText',
     'bottomWatermark', 'bottomWatermarkFont', 'bottomWatermarkSize', 'bottomWatermarkColor', 'centerWatermark', 'centerWatermarkOpacity',
     'audioMode', 'videoVolume', 'bgmTrack',
   ];
@@ -10912,6 +10973,7 @@
     if (!targetVariant || !prevVariant) return;
     const availableBgs = [
       ...(state.frameAssets?.images || []),
+      ...(state.frameAssets?.bgVideos || []),
       ...(state.frameAssets?.videos || []),
     ];
     if (prevVariant.bgMode === 'custom_image' || prevVariant.bgMode === 'custom_video') {
@@ -10944,6 +11006,7 @@
     });
     const availableBgs = [
       ...(state.frameAssets?.images || []),
+      ...(state.frameAssets?.bgVideos || []),
       ...(state.frameAssets?.videos || []),
     ];
     if (
@@ -10979,9 +11042,11 @@
     const s = saved.style;
     const bgLabel = s.bgMode === 'blur_video'
       ? 'Blur Video'
-      : (s.bgMode === 'custom_image' || s.bgMode === 'custom_video')
-        ? 'Foto Sendiri'
-        : (presetLabels[s.bgPreset] || s.bgPreset || 'Preset');
+      : s.bgMode === 'custom_video'
+        ? 'Video Background'
+        : s.bgMode === 'custom_image'
+          ? 'Foto Background'
+          : (presetLabels[s.bgPreset] || s.bgPreset || 'Preset');
     const wmLabel = s.bottomWatermark ? ` · ${s.bottomWatermark}` : '';
     if (metaEl) metaEl.textContent = `Tersimpan: ${bgLabel}${wmLabel}`;
     if (applyBtn) applyBtn.style.display = 'inline-flex';
@@ -11181,8 +11246,10 @@
         $('frameLiveVarPill').textContent = vk === 'v2' ? 'Pratinjau Langsung (Variasi 2)' : 'Pratinjau Langsung';
       }
 
-      // Hook
+      // Hook & polish controls
+      frameLiveShowingHook2 = false;
       if ($('inputFrameHookText')) $('inputFrameHookText').value = v.hookText ?? '';
+      if ($('inputFrameHookText2')) $('inputFrameHookText2').value = v.hookText2 ?? '';
       if ($('selectFrameHookFont')) {
         v.hookFont = HT.resolveId(v.hookFont || 'serif_editorial');
         $('selectFrameHookFont').value = v.hookFont;
@@ -11192,8 +11259,29 @@
         frameHookGallerySig = '';
       }
       if ($('selectFrameHookAnim')) {
-        $('selectFrameHookAnim').value = v.hookAnimation || 'soft_float';
+        $('selectFrameHookAnim').value = v.hookAnimation || 'fade_in';
         syncSelectUi($('selectFrameHookAnim'));
+      }
+      if ($('selectFrameBgMotion')) {
+        $('selectFrameBgMotion').value = v.bgMotion || 'slow_zoom';
+        syncSelectUi($('selectFrameBgMotion'));
+      }
+      if ($('selectFrameVideoFilter')) {
+        $('selectFrameVideoFilter').value = v.videoFilter || 'none';
+        syncSelectUi($('selectFrameVideoFilter'));
+      }
+      if ($('selectFramePlaybackRate')) {
+        $('selectFramePlaybackRate').value = String(Number(v.playbackRate) || 1);
+        syncSelectUi($('selectFramePlaybackRate'));
+      }
+      if ($('chkFrameShowProgressBar')) {
+        $('chkFrameShowProgressBar').checked = v.showProgressBar !== false;
+      }
+      if ($('chkFrameShowEndingCta')) {
+        $('chkFrameShowEndingCta').checked = v.showEndingCta !== false;
+      }
+      if ($('inputFrameEndingCtaText')) {
+        $('inputFrameEndingCtaText').value = v.endingCtaText ?? '';
       }
       const hSize = Number(v.hookSize) || 58;
       if ($('inputFrameHookSize')) $('inputFrameHookSize').value = String(hSize);
@@ -11342,8 +11430,15 @@
     v.endSec = Math.max(v.startSec + 0.5, parseFloat($('inputFrameEndSec')?.value) || 12);
 
     v.hookText = $('inputFrameHookText')?.value ?? '';
+    v.hookText2 = $('inputFrameHookText2')?.value ?? '';
     v.hookFont = $('selectFrameHookFont')?.value || 'serif_editorial';
-    v.hookAnimation = $('selectFrameHookAnim')?.value || v.hookAnimation || 'soft_float';
+    v.hookAnimation = $('selectFrameHookAnim')?.value || v.hookAnimation || 'fade_in';
+    v.bgMotion = $('selectFrameBgMotion')?.value || v.bgMotion || 'slow_zoom';
+    v.videoFilter = $('selectFrameVideoFilter')?.value || v.videoFilter || 'none';
+    v.playbackRate = Math.min(1.5, Math.max(0.75, parseFloat($('selectFramePlaybackRate')?.value) || Number(v.playbackRate) || 1));
+    v.showProgressBar = $('chkFrameShowProgressBar') ? $('chkFrameShowProgressBar').checked : (v.showProgressBar !== false);
+    v.showEndingCta = $('chkFrameShowEndingCta') ? $('chkFrameShowEndingCta').checked : (v.showEndingCta !== false);
+    v.endingCtaText = $('inputFrameEndingCtaText')?.value ?? '';
     v.hookSize = parseInt($('inputFrameHookSize')?.value || String(v.hookSize || 58), 10);
     v.hookColor = frameCustomHookColorActive ? ($('inputFrameHookColor')?.value || '') : '';
     v.hookAccentColor = frameCustomHookAccentActive ? ($('inputFrameHookAccentColor')?.value || '') : '';
@@ -11359,7 +11454,7 @@
       const canTrustEmpty = !selBg || selBg.options.length > 1 || !v.bgCustomSrc;
       const customSrc = selectedVal || (canTrustEmpty ? '' : (v.bgCustomSrc || ''));
       v.bgCustomSrc = customSrc;
-      v.bgMode = /\.(mp4|mov|webm)$/i.test(customSrc) ? 'custom_video' : 'custom_image';
+      v.bgMode = /\.(mp4|mov|webm|mkv)$/i.test(customSrc) ? 'custom_video' : 'custom_image';
     } else if (uiBgMode === 'blur_video') {
       v.bgMode = 'blur_video';
     } else {
@@ -11396,31 +11491,68 @@
     v.tiktokCaption = $('inputFrameCaption') ? $('inputFrameCaption').value : (v.tiktokCaption || '');
   }
 
-  async function saveCurrentFrameProjectNow({ silent = false } = {}) {
-    if (!state.currentFrameProject || !state.activeFrameProjectId) return;
-    syncFormToFrameVariant();
-    setFrameSaveStatus('saving', 'Menyimpan...');
+  async function persistVideoForBackgroundFrameProject(projectId, { filename, durationSec, isEnhance = false } = {}) {
+    if (!projectId || !filename) return null;
     try {
-      const res = await fetch(`/api/frame-projects/${encodeURIComponent(state.activeFrameProjectId)}`, {
+      const res = await fetch(`/api/frame-projects/${encodeURIComponent(projectId)}`);
+      if (!res.ok) return null;
+      const proj = await res.json();
+      if (!proj || proj.id !== projectId) return null;
+      proj.videoSource = filename;
+      if (!proj.variants) proj.variants = { v1: {} };
+      if (!proj.variants.v1) proj.variants.v1 = {};
+      proj.variants.v1.videoSrc = filename;
+      if (!isEnhance) {
+        proj.variants.v1.startSec = 0;
+        if (durationSec) proj.variants.v1.endSec = durationSec;
+      }
+      await fetch(`/api/frame-projects/${encodeURIComponent(projectId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(state.currentFrameProject),
+        body: JSON.stringify(proj),
+      });
+      return proj;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function saveCurrentFrameProjectNow({ silent = false } = {}) {
+    if (isLoadingFrameForm || !state.currentFrameProject || !state.activeFrameProjectId) return;
+    if (state.currentFrameProject.id && state.currentFrameProject.id !== state.activeFrameProjectId) {
+      console.warn('[SAFETY] Skip saveCurrentFrameProjectNow karena ID proyek sedang berubah.');
+      return;
+    }
+    const targetId = state.currentFrameProject.id || state.activeFrameProjectId;
+    syncFormToFrameVariant();
+    const payload = JSON.parse(JSON.stringify(state.currentFrameProject));
+    payload.id = targetId;
+    setFrameSaveStatus('saving', 'Menyimpan...');
+    try {
+      const res = await fetch(`/api/frame-projects/${encodeURIComponent(targetId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan proyek bingkai');
-      setFrameSaveStatus('saved', 'Tersimpan otomatis');
+      if (state.activeFrameProjectId === targetId) {
+        setFrameSaveStatus('saved', 'Tersimpan otomatis');
+      }
       const sel = $('selectFrameProject');
       if (sel) {
-        const opt = Array.from(sel.options).find(o => o.value === state.activeFrameProjectId);
-        if (opt) opt.textContent = state.currentFrameProject.name || state.activeFrameProjectId;
+        const opt = Array.from(sel.options).find(o => o.value === targetId);
+        if (opt) opt.textContent = payload.name || targetId;
         if (typeof sel._rebuildCustomSelect === 'function') sel._rebuildCustomSelect();
         syncSelectUi(sel);
       }
       if (!silent) {
-        showToast({ type: 'success', title: 'Proyek Bingkai Tersimpan', message: `"${state.currentFrameProject.name}" berhasil disimpan.` });
+        showToast({ type: 'success', title: 'Proyek Bingkai Tersimpan', message: `"${payload.name}" berhasil disimpan.` });
       }
     } catch (err) {
-      setFrameSaveStatus('error', 'Gagal menyimpan');
+      if (state.activeFrameProjectId === targetId) {
+        setFrameSaveStatus('error', 'Gagal menyimpan');
+      }
       if (!silent) {
         showToast({ type: 'error', title: 'Gagal Menyimpan', message: err.message });
       }
@@ -11429,14 +11561,18 @@
 
   function flushPendingFrameSaveKeepalive() {
     if (!frameAutoSaveTimer || isLoadingFrameForm || !state.currentFrameProject || !state.activeFrameProjectId) return;
+    if (state.currentFrameProject.id && state.currentFrameProject.id !== state.activeFrameProjectId) return;
+    const targetId = state.currentFrameProject.id || state.activeFrameProjectId;
     clearTimeout(frameAutoSaveTimer);
     frameAutoSaveTimer = null;
     syncFormToFrameVariant();
+    const payload = JSON.parse(JSON.stringify(state.currentFrameProject));
+    payload.id = targetId;
     try {
-      fetch(`/api/frame-projects/${encodeURIComponent(state.activeFrameProjectId)}`, {
+      fetch(`/api/frame-projects/${encodeURIComponent(targetId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(state.currentFrameProject),
+        body: JSON.stringify(payload),
         keepalive: true,
       }).catch(() => { });
     } catch (_) { }
@@ -11671,6 +11807,13 @@
       if (!useCustomVid && !useBlurVid) bgVid.pause();
     }
 
+    if (bgImg) {
+      bgImg.classList.remove('bg-motion-slow_zoom', 'bg-motion-gentle_pan');
+      const bgMot = v.bgMotion || 'slow_zoom';
+      if (bgMot === 'slow_zoom' || bgMot === 'gentle_pan') {
+        bgImg.classList.add(`bg-motion-${bgMot}`);
+      }
+    }
     if (useCustomImg) {
       const targetUrl = `/public/${encodePublicPath(v.bgCustomSrc)}`;
       if (bgImg.getAttribute('src') !== targetUrl) {
@@ -11679,18 +11822,26 @@
       bgImg.style.display = 'block';
     } else if (useCustomVid) {
       const targetUrl = `/public/${encodePublicPath(v.bgCustomSrc)}`;
+      bgVid.loop = true;
+      bgVid.muted = true;
       if (bgVid.getAttribute('src') !== targetUrl) {
         bgVid.src = targetUrl;
-        bgVid.play().catch(() => { });
       }
       bgVid.style.display = 'block';
+      if (bgVid.paused && state.studioSubMode === 'frame') {
+        bgVid.play().catch(() => { });
+      }
     } else if (useBlurVid) {
+      bgVid.loop = true;
+      bgVid.muted = true;
       if (bgVid.getAttribute('src') !== mainVidUrl) {
         bgVid.src = mainVidUrl;
-        bgVid.play().catch(() => { });
       }
       bgVid.classList.add('is-blurred');
       bgVid.style.display = 'block';
+      if (bgVid.paused && state.studioSubMode === 'frame') {
+        bgVid.play().catch(() => { });
+      }
     }
 
     // Analisis piksel background (foto / video / blur) untuk warna Auto; hasilnya di-cache
@@ -11726,15 +11877,17 @@
     const activeTpl = HT.getTemplate(v.hookFont);
     if ($('frameHookAccentRow')) $('frameHookAccentRow').style.display = activeTpl.hasAccent ? 'flex' : 'none';
 
-    // Template hook (24 gaya) dirender dari modul bersama yang sama dengan Remotion
+    // Template hook dirender dari modul bersama yang sama dengan Remotion (mendukung Hook tahap 2)
     const hookEl = $('frameLiveHook');
     if (hookEl) {
-      const rawHook = String(v.hookText ?? '').trim();
+      const useSecondHook = Boolean(frameLiveShowingHook2 && String(v.hookText2 ?? '').trim());
+      const activeRawStr = useSecondHook ? String(v.hookText2 ?? '') : String(v.hookText ?? '');
+      const rawHook = activeRawStr.trim();
       hookEl.style.cssText = '';
       hookEl.replaceChildren();
       hookEl.style.display = rawHook ? 'block' : 'none';
       if (rawHook) {
-        const hookLines = String(v.hookText ?? '')
+        const hookLines = activeRawStr
           .split(/\r?\n/)
           .map(l => l.trim())
           .filter((l, i, arr) => l.length > 0 || arr.length === 1);
@@ -11785,6 +11938,8 @@
       boxEl.style.aspectRatio = 'auto';
       boxEl.style.borderRadius = `${Math.round((Number(v.frameRadius) || 0) * scale)}px`;
 
+      const isPolaroid = v.frameBorder === 'polaroid';
+      boxEl.classList.toggle('is-polaroid', isPolaroid);
       boxEl.style.border = 'none';
       boxEl.style.outline = 'none';
       if (v.frameBorder === 'thin_white') {
@@ -11799,15 +11954,39 @@
       boxEl.style.boxShadow = v.frameShadow === 'deep'
         ? '0 10px 26px rgba(24,16,14,0.34)'
         : (v.frameShadow === 'soft' ? '0 6px 16px rgba(42,28,26,0.16)' : 'none');
+
+      const polaroidChin = $('frameLivePolaroidChin');
+      if (polaroidChin) {
+        if (isPolaroid) {
+          const vidNo = typeof getActiveFrameVideoNumber === 'function' ? getActiveFrameVideoNumber() : '';
+          polaroidChin.style.display = 'flex';
+          polaroidChin.innerHTML = `<span>${escapeHtml((v.bottomWatermark || '@spillbyna').trim())}</span><span>${vidNo ? `NO. ${escapeHtml(vidNo)}` : ''}</span>`;
+        } else {
+          polaroidChin.style.display = 'none';
+        }
+      }
+
+      const progBar = $('frameLiveProgressBar');
+      if (progBar) {
+        progBar.style.display = v.showProgressBar !== false ? 'block' : 'none';
+      }
     }
 
+    const filterCss = FRAME_VIDEO_FILTER_CSS[v.videoFilter || 'none'] || 'none';
+    const rate = Math.min(1.5, Math.max(0.75, Number(v.playbackRate) || 1));
+    if (bgVid) {
+      try { bgVid.playbackRate = useBlurVid ? rate : 1; } catch (_) { }
+    }
     if (mainVid && emptyMsg) {
+      mainVid.style.filter = filterCss;
+      try { mainVid.playbackRate = rate; } catch (_) { }
       if (mainVidUrl) {
         emptyMsg.style.display = 'none';
         mainVid.style.display = 'block';
         if (mainVid.getAttribute('src') !== mainVidUrl) {
           mainVid.src = mainVidUrl;
           mainVid.currentTime = Number(v.startSec) || 0;
+          try { mainVid.playbackRate = rate; } catch (_) { }
           if (state.studioSubMode === 'frame') {
             mainVid.play().catch(() => { });
           }
@@ -11844,10 +12023,30 @@
       cwmEl.style.color = `rgba(255, 255, 255, ${op})`;
     }
 
+    const ctaEl = $('frameLiveEndingCta');
+    if (ctaEl) {
+      const vidNo = typeof getActiveFrameVideoNumber === 'function' ? getActiveFrameVideoNumber() : '';
+      const ctaText = String(v.endingCtaText || '').trim() || (vidNo ? `Link di bio · No. ${vidNo}` : 'Link ada di bio');
+      const ctaDark = !pal.wm?.isDarkBg;
+      ctaEl.textContent = ctaText;
+      ctaEl.style.fontSize = `${Math.max(6.5, (24 * scale)).toFixed(1)}px`;
+      ctaEl.style.marginTop = `${Math.max(4, Math.round(20 * scale))}px`;
+      ctaEl.style.background = ctaDark ? 'rgba(24, 20, 18, 0.78)' : 'rgba(255, 255, 255, 0.90)';
+      ctaEl.style.color = ctaDark ? '#FAF7F2' : '#1E1A18';
+      ctaEl.style.border = ctaDark ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(24,20,18,0.12)';
+      const showNow = v.showEndingCta !== false && (Date.now() < frameLivePreviewCtaForceUntil);
+      if (v.showEndingCta === false) {
+        ctaEl.style.display = 'none';
+      } else if (showNow) {
+        ctaEl.style.display = 'inline-block';
+        ctaEl.style.opacity = '1';
+      }
+    }
+
     const bwmEl = $('frameLiveBottomWm');
     if (bwmEl) {
       const bwmTxt = String(v.bottomWatermark ?? '').trim();
-      bwmEl.style.display = bwmTxt ? 'block' : 'none';
+      bwmEl.style.display = (bwmTxt && v.frameBorder !== 'polaroid') ? 'block' : 'none';
       bwmEl.textContent = bwmTxt;
       bwmEl.style.fontFamily = wmStyle.fontFamily;
       bwmEl.style.fontWeight = wmStyle.fontWeight;
@@ -12167,45 +12366,56 @@
         banner.className = 'feedback-banner warn';
         banner.textContent = 'Mengambil video HD tanpa watermark...';
       }
+      const originProjectId = state.currentFrameProject?.id || state.activeFrameProjectId || '';
+      const originProjectName = state.currentFrameProject?.name || originProjectId;
       try {
         const res = await fetch('/api/frame/download-url', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: rawUrl, projectId: state.activeFrameProjectId }),
+          body: JSON.stringify({ url: rawUrl, projectId: originProjectId }),
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
           throw new Error(data.error || 'Gagal mengunduh video dari link tersebut.');
         }
-        await loadFrameAssets(state.activeFrameProjectId);
-        populateFrameAssetSelectors();
-        if ($('selectFrameVideo')) {
-          $('selectFrameVideo').value = data.filename;
-          syncSelectUi($('selectFrameVideo'));
-        }
-        if ($('inputFrameStartSec')) $('inputFrameStartSec').value = '0';
-        if ($('inputFrameEndSec')) $('inputFrameEndSec').value = String(data.durationSec || 12);
-        updateFrameVideoDurationBadge(data.filename);
 
-        if (state.currentFrameProject) {
-          state.currentFrameProject.videoSource = data.filename;
-          if (!state.currentFrameProject.variants) state.currentFrameProject.variants = { v1: {} };
-          if (!state.currentFrameProject.variants.v1) state.currentFrameProject.variants.v1 = {};
-          state.currentFrameProject.variants.v1.videoSrc = data.filename;
-          state.currentFrameProject.variants.v1.startSec = 0;
-          state.currentFrameProject.variants.v1.endSec = data.durationSec || 12;
+        const stillSameProject = Boolean(originProjectId) && state.activeFrameProjectId === originProjectId && state.currentFrameProject?.id === originProjectId;
+        if (stillSameProject) {
+          await loadFrameAssets(originProjectId);
+          if (state.activeFrameProjectId === originProjectId && state.currentFrameProject?.id === originProjectId) {
+            populateFrameAssetSelectors();
+            if ($('selectFrameVideo')) {
+              $('selectFrameVideo').value = data.filename;
+              syncSelectUi($('selectFrameVideo'));
+            }
+            if ($('inputFrameStartSec')) $('inputFrameStartSec').value = '0';
+            if ($('inputFrameEndSec')) $('inputFrameEndSec').value = String(data.durationSec || 12);
+            updateFrameVideoDurationBadge(data.filename);
+
+            state.currentFrameProject.videoSource = data.filename;
+            if (!state.currentFrameProject.variants) state.currentFrameProject.variants = { v1: {} };
+            if (!state.currentFrameProject.variants.v1) state.currentFrameProject.variants.v1 = {};
+            state.currentFrameProject.variants.v1.videoSrc = data.filename;
+            state.currentFrameProject.variants.v1.startSec = 0;
+            state.currentFrameProject.variants.v1.endSec = data.durationSec || 12;
+            syncFormToFrameVariant();
+            renderFrameLiveStage();
+            triggerFrameAutoSave({ immediate: true });
+          } else {
+            await persistVideoForBackgroundFrameProject(originProjectId, { filename: data.filename, durationSec: data.durationSec });
+          }
+        } else {
+          await persistVideoForBackgroundFrameProject(originProjectId, { filename: data.filename, durationSec: data.durationSec });
         }
-        syncFormToFrameVariant();
-        renderFrameLiveStage();
-        triggerFrameAutoSave();
+
         showToast({
           type: 'success',
-          title: 'Video Berhasil Diambil',
+          title: stillSameProject ? 'Video Berhasil Diambil' : `Video Selesai (${originProjectName})`,
           message: `Tersimpan di public/${data.filename} (${data.sizeMB} MB · ${data.durationSec}s).`,
         });
         if ($('chkFrameAutoAiEnhance')?.checked && !/(_hd|_aihd)\.mp4$/i.test(String(data.filename || ''))) {
           const autoMode = $('btnFrameAutoEnhanceMode')?.dataset.mode === 'ai' ? 'ai' : 'fast';
-          await runFrameVideoEnhance(autoMode);
+          await runFrameVideoEnhance(autoMode, { videoSrc: data.filename, projectId: originProjectId, projectName: originProjectName });
         }
       } catch (err) {
         if (banner) {
@@ -12361,8 +12571,10 @@
       }
     });
 
-    async function runFrameVideoEnhance(mode) {
-      const currentVid = $('selectFrameVideo')?.value || state.currentFrameProject?.variants?.v1?.videoSrc || '';
+    async function runFrameVideoEnhance(mode, opts = {}) {
+      const originProjectId = opts.projectId || state.currentFrameProject?.id || state.activeFrameProjectId || '';
+      const originProjectName = opts.projectName || state.currentFrameProject?.name || originProjectId;
+      const currentVid = opts.videoSrc || $('selectFrameVideo')?.value || state.currentFrameProject?.variants?.v1?.videoSrc || '';
       if (!currentVid) {
         showToast({ type: 'warn', title: 'Belum Ada Video', message: 'Ambil link atau unggah video MP4 terlebih dahulu.' });
         return;
@@ -12401,16 +12613,19 @@
           : 'HD Kilat (GPU Shader FSRCNNX + AMD AMF) sedang berjalan (~2 sampai 6 detik)...';
       }
 
-      // Lepas kunci file pada player browser agar video lama bisa langsung dihapus otomatis di Windows
-      const liveVidEl = $('frameLiveVideo');
-      const liveBgVidEl = $('frameLiveBgVideo');
-      [liveVidEl, liveBgVidEl].forEach(vEl => {
-        if (vEl && vEl.getAttribute('src')) {
-          vEl.pause();
-          vEl.removeAttribute('src');
-          vEl.load();
-        }
-      });
+      // Lepas kunci file pada player browser hanya jika proyek ini yang sedang aktif di layar
+      if (!originProjectId || state.activeFrameProjectId === originProjectId) {
+        const liveVidEl = $('frameLiveVideo');
+        const liveBgVidEl = $('frameLiveBgVideo');
+        [liveVidEl, liveBgVidEl].forEach(vEl => {
+          if (vEl && vEl.getAttribute('src')) {
+            vEl.pause();
+            vEl.removeAttribute('src');
+            vEl.load();
+          }
+        });
+        await new Promise(r => setTimeout(r, 150));
+      }
       try {
         const res = await fetch('/api/frame/enhance-video', {
           method: 'POST',
@@ -12418,28 +12633,35 @@
           body: JSON.stringify({
             videoSrc: currentVid,
             mode,
-            frameProjectId: state.activeFrameProjectId || '',
+            frameProjectId: originProjectId,
           }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Gagal menjernihkan video');
 
-        await loadFrameAssets(state.activeFrameProjectId);
-        populateFrameAssetSelectors();
-        if ($('selectFrameVideo')) {
-          $('selectFrameVideo').value = data.filename;
-          syncSelectUi($('selectFrameVideo'));
+        const stillSameProject = Boolean(originProjectId) && state.activeFrameProjectId === originProjectId && state.currentFrameProject?.id === originProjectId;
+        if (stillSameProject) {
+          await loadFrameAssets(originProjectId);
+          if (state.activeFrameProjectId === originProjectId && state.currentFrameProject?.id === originProjectId) {
+            populateFrameAssetSelectors();
+            if ($('selectFrameVideo')) {
+              $('selectFrameVideo').value = data.filename;
+              syncSelectUi($('selectFrameVideo'));
+            }
+            updateFrameVideoDurationBadge(data.filename);
+            state.currentFrameProject.videoSource = data.filename;
+            if (!state.currentFrameProject.variants) state.currentFrameProject.variants = { v1: {} };
+            if (!state.currentFrameProject.variants.v1) state.currentFrameProject.variants.v1 = {};
+            state.currentFrameProject.variants.v1.videoSrc = data.filename;
+            syncFormToFrameVariant();
+            renderFrameLiveStage();
+            triggerFrameAutoSave({ immediate: true });
+          } else {
+            await persistVideoForBackgroundFrameProject(originProjectId, { filename: data.filename, isEnhance: true });
+          }
+        } else {
+          await persistVideoForBackgroundFrameProject(originProjectId, { filename: data.filename, isEnhance: true });
         }
-        updateFrameVideoDurationBadge(data.filename);
-        if (state.currentFrameProject) {
-          state.currentFrameProject.videoSource = data.filename;
-          if (!state.currentFrameProject.variants) state.currentFrameProject.variants = { v1: {} };
-          if (!state.currentFrameProject.variants.v1) state.currentFrameProject.variants.v1 = {};
-          state.currentFrameProject.variants.v1.videoSrc = data.filename;
-        }
-        syncFormToFrameVariant();
-        renderFrameLiveStage();
-        triggerFrameAutoSave();
 
         if (banner) {
           banner.style.display = 'block';
@@ -12665,6 +12887,23 @@
       }
     }
 
+    function applyFrameAiHook2(hook2Text, silent = false) {
+      const val = String(hook2Text || '').trim();
+      if ($('inputFrameHookText2')) {
+        $('inputFrameHookText2').value = val;
+      }
+      syncFormToFrameVariant();
+      renderFrameLiveStage();
+      triggerFrameAutoSave();
+      if (!silent) {
+        showToast({
+          type: val ? 'success' : 'info',
+          title: val ? 'Hook Tahap 2 Diterapkan' : 'Hook Tahap 2 Dikosongkan',
+          message: val ? 'Teks lanjutan paruh kedua video sudah masuk.' : 'Video akan memakai 1 hook saja.',
+        });
+      }
+    }
+
     function applyFrameAiStudio(studio, silent = false) {
       if (!studio) return;
       let applied = [];
@@ -12745,6 +12984,13 @@
         }
       }
 
+      const hook2Box = $('frameAiHook2Box');
+      const hook2Val = String(parsed.hookText2 || '').trim();
+      if (hook2Box) {
+        hook2Box.style.display = hook2Val ? 'flex' : 'none';
+        if ($('frameAiHook2Preview')) $('frameAiHook2Preview').textContent = hook2Val;
+      }
+
       const studioBox = $('frameAiStudioBox');
       const hasStudio = Boolean(parsed.studio && (parsed.studio.hookFont || parsed.studio.hookFontLabel));
       if (studioBox) {
@@ -12766,6 +13012,72 @@
       }
     }
 
+    function getActiveFrameVideoNumber() {
+      const savedSpill = (state.currentFrameProject?.spillId || '').trim();
+      if (savedSpill) return savedSpill;
+      const pid = state.activeFrameProjectId || state.currentFrameProject?.id || '';
+      if (pid && Array.isArray(state.frameProjects)) {
+        const idx = state.frameProjects.findIndex(p => p.id === pid);
+        if (idx >= 0) return String(idx + 1).padStart(3, '0');
+      }
+      return '';
+    }
+
+    function renderLinkInBioCategoryDatalist(categories) {
+      const dl = $('frameLinkInBioCategoriesList');
+      if (!dl || !Array.isArray(categories)) return;
+      dl.innerHTML = categories.map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
+    }
+
+    async function loadLinkInBioCategories() {
+      try {
+        const res = await fetch('/api/link-in-bio/categories');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.categories) && data.categories.length) {
+          state.linkInBioCategories = data.categories;
+          renderLinkInBioCategoryDatalist(data.categories);
+        }
+      } catch (_) { }
+    }
+    loadLinkInBioCategories();
+
+    function matchLinkInBioCategory(rawCat, productName = '') {
+      const list = Array.isArray(state.linkInBioCategories) && state.linkInBioCategories.length
+        ? state.linkInBioCategories
+        : ['Fashion Wanita', 'Fashion Muslim', 'Blouse', 'Hijab', 'Abaya', 'One Set', 'Atasan', 'Rok', 'Outer', 'Tunic', 'Mukenah', 'Flatshoes', 'Tas', 'Dompet', 'Aksesoris', 'Parfum', 'Fashion Anak'];
+      const clean = String(rawCat || '').trim();
+      if (clean) {
+        const exact = list.find(c => c.toLowerCase() === clean.toLowerCase());
+        if (exact) return exact;
+      }
+      const low = String(productName || '').toLowerCase();
+      const rules = [
+        [/\b(abaya|gamis)\b/, 'Abaya'],
+        [/\b(hijab|pashmina|shawl|jilbab|khimar|bergo)\b/, 'Hijab'],
+        [/\b(mukenah?)\b/, 'Mukenah'],
+        [/\b(one\s*set|oneset|setelan)\b/, 'One Set'],
+        [/\b(blouse|blus)\b/, 'Blouse'],
+        [/\b(tunik|tunic)\b/, 'Tunic'],
+        [/\b(outer|cardigan|cardi|blazer|vest|jaket|sweater|knit)\b/, 'Outer'],
+        [/\b(rok|skirt)\b/, 'Rok'],
+        [/\b(flatshoes|flat\s*shoes|ballerina|sandal|sepatu|heels)\b/, 'Flatshoes'],
+        [/\b(dompet|wallet)\b/, 'Dompet'],
+        [/\b(tas|bag|sling|tote|pouch|ransel)\b/, 'Tas'],
+        [/\b(parfum|edp|edt|perfume)\b/, 'Parfum'],
+        [/\b(gantungan|keychain|bros|kalung|gelang|aksesoris|tumbler|tumblr)\b/, 'Aksesoris'],
+        [/\b(anak|kids|bayi)\b/, 'Fashion Anak'],
+        [/\b(shirt|kemeja|kaos|atasan)\b/, 'Atasan'],
+      ];
+      for (const [re, target] of rules) {
+        if (re.test(low)) {
+          const hit = list.find(c => c.toLowerCase() === target.toLowerCase());
+          if (hit) return hit;
+        }
+      }
+      return clean || 'Fashion Wanita';
+    }
+
     async function runFrameAiGenerate() {
       const btn = $('btnFrameAiRun');
       const origHtml = btn?.innerHTML || '';
@@ -12773,7 +13085,7 @@
 
       const productName = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || '').trim();
       const category = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || '').trim();
-      const spillId = (state.currentFrameProject?.spillId || '').trim();
+      const spillId = getActiveFrameVideoNumber();
       const extraNotes = ($('inputFrameAiExtraNotes')?.value || '').trim();
 
       if (!productName) {
@@ -12821,18 +13133,40 @@
           throw new Error(data.error || 'Gagal generate hook & caption dari OpenRouter.');
         }
 
+        if (Array.isArray(data.categories) && data.categories.length) {
+          state.linkInBioCategories = data.categories;
+          renderLinkInBioCategoryDatalist(data.categories);
+        }
+        const resolvedCat = (data.resolvedCategory || data.parsed?.detectedCategory || '').trim();
+        data.videoNo = spillId || data.videoNo || '';
+        data.sentProductName = productName;
+        data.sentCategory = resolvedCat || category;
+
         latestFrameAiResult = data;
         latestFrameAiProjectId = state.activeFrameProjectId;
         setFrameAiStatus('', '');
         renderFrameAiResult(data);
 
-        // Sekali generate langsung isi Hook 1 dan Caption ke proyek Video Bingkai
+        // Sekali generate langsung isi Hook 1, Hook Tahap 2, Kategori (sesuai web Link-in-Bio), dan Caption ke proyek Video Bingkai
         const firstHook = data.parsed?.hooks?.[0]?.text || '';
+        const genHook2 = (data.parsed?.hookText2 || '').trim();
         const genCaption = (data.parsed?.caption || '').trim();
         let autoFilled = [];
+        if (resolvedCat && $('inputFrameCategory')) {
+          const curCat = $('inputFrameCategory').value.trim();
+          if (!curCat || curCat.toLowerCase() === resolvedCat.toLowerCase()) {
+            $('inputFrameCategory').value = resolvedCat;
+            if (state.currentFrameProject) state.currentFrameProject.productCategory = resolvedCat;
+            autoFilled.push(`Kategori (${resolvedCat})`);
+          }
+        }
         if (firstHook) {
           applyFrameAiHook(firstHook, 0, true);
           autoFilled.push('Hook 1');
+        }
+        if (genHook2) {
+          applyFrameAiHook2(genHook2, true);
+          autoFilled.push('Hook 2');
         }
         if (genCaption) {
           applyFrameAiCaption(true);
@@ -12940,6 +13274,11 @@
     });
 
     $('btnFrameAiRun')?.addEventListener('click', runFrameAiGenerate);
+    $('btnFrameAiApplyHook2')?.addEventListener('click', () => {
+      const h2 = latestFrameAiResult?.parsed?.hookText2 || '';
+      if (h2) applyFrameAiHook2(h2, false);
+    });
+    $('btnFrameAiClearHook2')?.addEventListener('click', () => applyFrameAiHook2('', false));
     $('btnFrameAiApplyStudio')?.addEventListener('click', () => {
       if (latestFrameAiResult?.parsed?.studio) {
         applyFrameAiStudio(latestFrameAiResult.parsed.studio);
@@ -12951,13 +13290,14 @@
       if (!parsed) return;
       const pickedHook = parsed.hooks?.[selectedFrameAiHookIndex] || parsed.hooks?.[0];
       if (pickedHook?.text) applyFrameAiHook(pickedHook.text, selectedFrameAiHookIndex, true);
+      if (parsed.hookText2) applyFrameAiHook2(parsed.hookText2, true);
       if (parsed.studio) applyFrameAiStudio(parsed.studio, true);
       applyFrameAiCaption(true);
       closeFrameAiModal();
       showToast({
         type: 'success',
         title: 'Semua Diterapkan',
-        message: 'Hook, gaya studio, dan caption sudah masuk ke proyek Video Bingkai.',
+        message: 'Hook, Hook Tahap 2, gaya studio, dan caption sudah masuk ke proyek Video Bingkai.',
       });
     });
 
@@ -13107,10 +13447,12 @@
         const delRel = delBtn.dataset.delbg || '';
         if (!delRel) return;
         const cleanLabel = delRel.split('/').pop() || delRel;
+        const isVidBg = /\.(mp4|mov|webm|mkv)$/i.test(delRel);
+        const mediaLabel = isVidBg ? 'Video' : 'Foto';
         const ok = await showConfirmDialog({
-          title: 'Hapus Foto Background?',
-          message: `Hapus <strong>${escapeHtml(cleanLabel)}</strong> secara permanen dari galeri Foto Sendiri?`,
-          confirmText: 'Hapus Foto',
+          title: `Hapus ${mediaLabel} Background?`,
+          message: `Hapus <strong>${escapeHtml(cleanLabel)}</strong> secara permanen dari galeri Foto / Video Background?`,
+          confirmText: `Hapus ${mediaLabel}`,
           isDanger: true,
         });
         if (!ok) return;
@@ -13118,9 +13460,24 @@
         try {
           const curImg = $('frameLiveBgImg');
           if (curImg) curImg.removeAttribute('src');
+          if (isVidBg) {
+            const curBgVid = $('frameLiveBgVideo');
+            if (curBgVid && curBgVid.getAttribute('src')) {
+              curBgVid.pause();
+              curBgVid.removeAttribute('src');
+              curBgVid.load();
+            }
+            const cardVid = delBtn.closest('.frame-bg-gallery-item')?.querySelector('video');
+            if (cardVid) {
+              cardVid.pause();
+              cardVid.removeAttribute('src');
+              cardVid.load();
+            }
+            await new Promise(r => setTimeout(r, 120));
+          }
           const res = await fetch(`/api/public-files?file=${encodeURIComponent(delRel)}`, { method: 'DELETE' });
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || 'Gagal menghapus foto background');
+          if (!res.ok) throw new Error(data.error || `Gagal menghapus ${mediaLabel.toLowerCase()} background`);
 
           const v1 = state.currentFrameProject?.variants?.v1;
           if ($('selectFrameCustomBg')?.value === delRel) {
@@ -13135,9 +13492,9 @@
           syncFormToFrameVariant();
           renderFrameLiveStage();
           triggerFrameAutoSave();
-          showToast({ type: 'info', title: 'Foto Background Dihapus', message: `${cleanLabel} berhasil dihapus.` });
+          showToast({ type: 'info', title: `${mediaLabel} Background Dihapus`, message: `${cleanLabel} berhasil dihapus.` });
         } catch (err) {
-          showToast({ type: 'error', title: 'Gagal Menghapus Foto', message: err.message });
+          showToast({ type: 'error', title: `Gagal Menghapus ${mediaLabel}`, message: err.message });
         }
         return;
       }
@@ -13160,6 +13517,74 @@
       e.preventDefault();
       item.click();
     });
+
+    async function runFrameBgSmoothLoop(mode) {
+      const bgSrc = $('selectFrameCustomBg')?.value || state.currentFrameProject?.variants?.v1?.bgCustomSrc || '';
+      if (!bgSrc || !/\.(mp4|mov|webm|mkv)$/i.test(bgSrc)) {
+        showToast({ type: 'info', title: 'Pilih Video Background', message: 'Pilih video latar terlebih dahulu di galeri.' });
+        return;
+      }
+      const smoothBar = $('frameBgSmoothBar');
+      const btnXf = $('btnFrameBgCrossfade');
+      const btnBm = $('btnFrameBgBoomerang');
+      const statusEl = $('frameBgSmoothStatus');
+      const slowMo = Boolean($('chkFrameBgSmoothSlow')?.checked);
+      const labelMode = mode === 'boomerang' ? 'Boomerang' : 'Crossfade';
+
+      if (smoothBar) smoothBar.dataset.busy = '1';
+      if (btnXf) btnXf.disabled = true;
+      if (btnBm) btnBm.disabled = true;
+      if (statusEl) statusEl.textContent = `Memproses ${labelMode}...`;
+
+      try {
+        // Lepas handle video di browser agar Windows tidak EBUSY bila menimpa file loop sebelumnya
+        const liveBgVid = $('frameLiveBgVideo');
+        if (liveBgVid && liveBgVid.getAttribute('src')) {
+          liveBgVid.pause();
+          liveBgVid.removeAttribute('src');
+          liveBgVid.load();
+        }
+        await new Promise(r => setTimeout(r, 120));
+
+        const res = await fetch('/api/frame/make-smooth-bg', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bgSrc, mode, slowMo }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `Gagal membuat loop ${labelMode}`);
+
+        await loadFrameAssets(state.activeFrameProjectId);
+        populateFrameAssetSelectors();
+        if ($('selectFrameCustomBg')) {
+          $('selectFrameCustomBg').value = data.filename;
+          syncSelectUi($('selectFrameCustomBg'));
+        }
+        if (smoothBar) delete smoothBar.dataset.busy;
+        renderFrameCustomBgGallery(data.filename);
+        syncFormToFrameVariant();
+        renderFrameLiveStage();
+        triggerFrameAutoSave({ immediate: true });
+
+        showToast({
+          type: 'success',
+          title: `Loop ${labelMode} Siap`,
+          message: `${data.displayName} (${data.durationSec || '-'}s · ${data.elapsedSec}s proses) langsung aktif.`,
+        });
+      } catch (err) {
+        if (smoothBar) delete smoothBar.dataset.busy;
+        if (statusEl) statusEl.textContent = 'Gagal memproses loop';
+        renderFrameLiveStage();
+        showToast({ type: 'error', title: `Gagal Membuat ${labelMode}`, message: err.message });
+      } finally {
+        if (smoothBar) delete smoothBar.dataset.busy;
+        if (btnXf) btnXf.disabled = false;
+        if (btnBm) btnBm.disabled = false;
+      }
+    }
+
+    $('btnFrameBgCrossfade')?.addEventListener('click', () => runFrameBgSmoothLoop('crossfade'));
+    $('btnFrameBgBoomerang')?.addEventListener('click', () => runFrameBgSmoothLoop('boomerang'));
 
     $('frameBgModeSeg')?.addEventListener('click', e => {
       const btn = e.target.closest('button[data-bgmode]');
@@ -13214,6 +13639,13 @@
         triggerFrameAutoSave();
         return;
       }
+      if (e.target.id === 'inputFrameHookText2') {
+        frameLiveShowingHook2 = Boolean(e.target.value.trim());
+      } else if (e.target.id === 'inputFrameHookText') {
+        frameLiveShowingHook2 = false;
+      } else if (e.target.id === 'inputFrameEndingCtaText') {
+        frameLivePreviewCtaForceUntil = Date.now() + 3500;
+      }
       syncFormToFrameVariant();
       renderFrameLiveStage();
       triggerFrameAutoSave();
@@ -13228,6 +13660,9 @@
         e.target.id === 'inputFrameHookAccentColor' ||
         e.target.id === 'inputFrameBottomWmColor'
       ) return;
+      if (e.target.id === 'chkFrameShowEndingCta' && e.target.checked) {
+        frameLivePreviewCtaForceUntil = Date.now() + 3500;
+      }
       syncFormToFrameVariant();
       renderFrameLiveStage();
       triggerFrameAutoSave();
@@ -13280,6 +13715,31 @@
       }
       if (liveTimeEl) {
         liveTimeEl.textContent = `${formatShortTime(curRel)} / ${formatShortTime(endSec > startSec ? span : rawDur)}`;
+      }
+      const progFill = $('frameLiveProgressFill');
+      if (progFill && span > 0) {
+        progFill.style.width = `${Math.min(100, Math.max(0, (curRel / span) * 100)).toFixed(1)}%`;
+      }
+      if (v) {
+        const rate = Math.min(1.5, Math.max(0.75, Number(v.playbackRate) || 1));
+        const effSpan = span / rate;
+        const effCur = curRel / rate;
+
+        const hasHook2 = Boolean(String(v.hookText2 || '').trim());
+        const switchAt = Math.min(4.5, effSpan * 0.48);
+        const wantHook2 = hasHook2 && effCur >= switchAt;
+        if (wantHook2 !== frameLiveShowingHook2) {
+          frameLiveShowingHook2 = wantHook2;
+          renderFrameLiveStage();
+        }
+
+        const ctaEl = $('frameLiveEndingCta');
+        if (ctaEl && v.showEndingCta !== false) {
+          const ctaStart = Math.max(effSpan * 0.45, effSpan - 3.5);
+          const showCta = effCur >= ctaStart || Date.now() < frameLivePreviewCtaForceUntil;
+          ctaEl.style.display = showCta ? 'inline-block' : 'none';
+          ctaEl.style.opacity = showCta ? '1' : '0';
+        }
       }
     }
 
@@ -13356,30 +13816,39 @@
       const prodName1 = ($('inputFrameProjectName')?.value || state.currentFrameProject?.name || 'Produk Pilihan').trim();
       const prodName2 = ($('inputFrameProductName2')?.value || state.currentFrameProject?.productName2 || '').trim();
       const prodName = prodName2 ? `${prodName1} & ${prodName2}` : prodName1;
-      const cat = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || 'Fashion').trim();
-      const rawSpillNo = (state.currentFrameProject?.spillId || '[NO]').trim();
+      const rawCat = ($('inputFrameCategory')?.value || state.currentFrameProject?.productCategory || '').trim();
+      const cat = matchLinkInBioCategory(rawCat, prodName1);
+      if (!rawCat && $('inputFrameCategory')) {
+        $('inputFrameCategory').value = cat;
+        if (state.currentFrameProject) state.currentFrameProject.productCategory = cat;
+      }
+      const rawSpillNo = (getActiveFrameVideoNumber() || '[NO]').trim();
       const spillNo = rawSpillNo.includes(',')
         ? rawSpillNo.split(',').map(s => s.trim()).filter(Boolean).join(' & ')
         : rawSpillNo;
       const catLower = cat.toLowerCase();
-      let hashtags = '#fashioninspo #hijabfashion #ootdfashion #viral #outfitoftheday';
-      let followLine = '* Follow untuk inspo outfit lainnya';
-      if (/skincare|beauty|makeup|kosmetik|parfum|body/i.test(catLower)) {
-        hashtags = '#skincareindonesia #beautyfinds #racunskincare #viral #rekomendasiskincare';
-        followLine = '* Follow untuk inspo beauty & skincare lainnya';
-      } else if (/home|rumah|dapur|elektronik|gadget|alat/i.test(catLower)) {
-        hashtags = '#homedecor #racunshopee #barangunik #viral #peralatanrumahtangga';
-        followLine = '* Follow untuk inspo barang rumah tangga lainnya';
+      let hashtags = '#fashionwanita #outfitwanita #inspooutfit #fashioninspo #ootd';
+      let followLine = 'Follow untuk inspo outfit lainnya';
+      if (/abaya|mukenah|hijab|fashion muslim|tunic/i.test(catLower)) {
+        hashtags = '#fashionmuslim #hijabfashion #outfitmuslimah #inspooutfit #ootd';
+      } else if (/tas|dompet/i.test(catLower)) {
+        hashtags = '#taswanita #fashionwanita #racunshopee #fashionfinds #ootd';
+      } else if (/flatshoes|sepatu/i.test(catLower)) {
+        hashtags = '#sepatuwanita #flatshoes #fashionwanita #inspooutfit #ootd';
+      } else if (/parfum|skincare|beauty/i.test(catLower)) {
+        hashtags = '#parfumwanita #rekomendasiparfum #beautyfinds #racunshopee #dailyessentials';
+        followLine = 'Follow untuk inspo barang harian lainnya';
+      } else if (/aksesoris|home|rumah/i.test(catLower)) {
+        hashtags = '#aksesorislucu #racunshopee #dailyfinds #barangunik #inspoharian';
+        followLine = 'Follow untuk inspo barang harian lainnya';
       }
       capEl.value = [
-        `${prodName} - cek di keranjang atau klik link di bio (pilih No. ${spillNo}) ✨🛒`,
+        `${prodName}, nyaman dipakai harian dan gampang dipadukan. Link ada di bio, pilih No. ${spillNo} 🛒`,
         '',
-        `📎Kategori : ${cat}`,
+        'Simpan videonya dulu buat referensi pas lagi cari model begini.',
         '',
-        `📌Cara beli: klik link di bio -> pilih ${spillNo} -> checkout (atau buka link di browser). `,
-        `📍Komen "MAU" untuk minta link via DM.`,
-        '',
-        '(Sumber: seller) ',
+        `Kategori: ${cat}`,
+        '(Sumber: seller)',
         '',
         followLine,
         '',
@@ -13387,7 +13856,7 @@
       ].join('\n');
       syncFormToFrameVariant();
       triggerFrameAutoSave();
-      showToast({ type: 'success', title: 'Template Caption Diisi', message: 'Nomor [NO] akan otomatis terisi nomor Bio saat sinkronisasi.' });
+      showToast({ type: 'success', title: 'Template Caption Diisi', message: `Kategori "${cat}" & No. ${spillNo} otomatis terisi sesuai web Bio.` });
     });
 
     $('btnCopyFrameCaption')?.addEventListener('click', async () => {
@@ -14078,9 +14547,12 @@
             });
           }
 
-          state.activeFrameProjectId = targetSlug;
-          await loadFrameProjectsList({ preserveActive: true });
-          await selectFrameProjectById(targetSlug);
+          // Pastikan auto-save proyek sebelumnya tidak menimpa proyek draft baru
+          if (frameAutoSaveTimer) {
+            clearTimeout(frameAutoSaveTimer);
+            frameAutoSaveTimer = null;
+          }
+          await loadFrameProjectsList({ targetId: targetSlug });
 
           const hasLocalVid = Boolean(
             state.currentFrameProject?.variants?.v1?.videoSrc ||

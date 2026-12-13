@@ -1825,6 +1825,9 @@
 
                       <textarea class="input frame-hook-textarea" id="inputFrameHookText" rows="2"
                         placeholder="Tulis 1-2 baris hook menarik di atas video (Enter untuk baris baru)..."></textarea>
+                      <textarea class="input frame-hook-textarea" id="inputFrameHookText2" rows="1"
+                        style="margin-top: 6px; min-height: 34px; font-size: 12px;"
+                        placeholder="Opsional · Hook tahap 2 (ganti halus di tengah video / detik ke-4,5)..."></textarea>
 
                       <!-- Pemilih Template Tulisan Hook (24 gaya, dirender dari web/hook-templates.js) -->
                       <div class="frame-hook-cat-tabs" id="frameHookCatTabs" role="tablist"
@@ -1915,7 +1918,7 @@
                         <span class="form-label frame-step-heading">3. Background</span>
                         <div class="seg-mini" id="frameBgModeSeg" role="group" aria-label="Jenis background">
                           <button type="button" data-bgmode="preset" class="active">Motif</button>
-                          <button type="button" data-bgmode="custom">Foto Sendiri</button>
+                          <button type="button" data-bgmode="custom">Foto / Video</button>
                           <button type="button" data-bgmode="blur_video">Blur Video</button>
                         </div>
                       </div>
@@ -1961,10 +1964,31 @@
                           <option value="">Pilih foto atau video latar...</option>
                         </select>
                         <input type="file" id="frameBgUploadInput"
-                          accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" style="display: none;">
+                          accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" style="display: none;">
                         <div class="frame-custom-bg-gallery" id="frameCustomBgGallery" role="listbox"
-                          aria-label="Galeri foto background sendiri">
-                          <!-- Diisi otomatis oleh app.js dengan tombol + Upload & thumbnail gambar -->
+                          aria-label="Galeri foto dan video background sendiri">
+                          <!-- Diisi otomatis oleh app.js dengan tombol + Upload & thumbnail foto/video -->
+                        </div>
+                        <div class="frame-bg-smooth-bar" id="frameBgSmoothBar" style="display: none;">
+                          <div class="frame-bg-smooth-head">
+                            <span class="frame-bg-smooth-label">Haluskan Loop Video</span>
+                            <label class="frame-bg-smooth-slow"
+                              title="Perlambat gerakan background ke 0.75x agar lebih tenang dan fokus tetap ke produk">
+                              <input type="checkbox" id="chkFrameBgSmoothSlow">
+                              <span>Slow 0.75x</span>
+                            </label>
+                          </div>
+                          <div class="frame-bg-smooth-actions">
+                            <button type="button" class="btn small frame-chip-btn" id="btnFrameBgCrossfade"
+                              title="Transisi crossfade halus di titik sambungan. Cocok untuk hampir semua video.">
+                              Crossfade
+                            </button>
+                            <button type="button" class="btn small frame-chip-btn" id="btnFrameBgBoomerang"
+                              title="Putar maju lalu mundur tanpa patahan. Cocok untuk kain satin, bayangan daun, dan cahaya.">
+                              Boomerang
+                            </button>
+                            <span class="frame-bg-smooth-status" id="frameBgSmoothStatus" aria-live="polite"></span>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -2031,16 +2055,16 @@
                       </div>
                     </div>
 
-                    <!-- PENGATURAN BINGKAI & SUARA (RINGKAS 3 BAGIAN SAJA) -->
+                    <!-- PENGATURAN BINGKAI, GERAK, WARNA & SUARA -->
                     <details class="bank-drawer frame-adv-drawer" id="frameAdvDrawer">
                       <summary>
                         <svg class="ic" aria-hidden="true">
                           <use href="#i-layers"></use>
                         </svg>
-                        Pengaturan bingkai, potong durasi &amp; suara
+                        Bingkai, gerak, warna, CTA akhir &amp; suara
                       </summary>
                       <div class="frame-adv-body">
-                        <!-- 1. Potong Durasi -->
+                        <!-- 1. Potong Durasi & Kecepatan -->
                         <div class="form-row three-col">
                           <div class="form-group" style="margin: 0;">
                             <label class="form-label" for="inputFrameStartSec">Mulai (detik)</label>
@@ -2051,16 +2075,24 @@
                             <input type="number" class="input num" id="inputFrameEndSec" min="0.5" step="0.1"
                               value="12">
                           </div>
-                          <div class="form-group" style="margin: 0; justify-content: flex-end;">
-                            <label class="form-label">&nbsp;</label>
-                            <button type="button" class="btn small" id="btnFrameUseFullDuration"
-                              style="height: var(--control-height);">
-                              Durasi Penuh
-                            </button>
+                          <div class="form-group" style="margin: 0;">
+                            <label class="form-label" for="selectFramePlaybackRate">Kecepatan</label>
+                            <select class="input" id="selectFramePlaybackRate">
+                              <option value="1">1.0x Normal</option>
+                              <option value="1.1">1.1x Sedikit Cepat</option>
+                              <option value="1.2">1.2x Padat</option>
+                              <option value="1.3">1.3x Cepat</option>
+                              <option value="0.9">0.9x Santai</option>
+                            </select>
                           </div>
                         </div>
+                        <div style="display: flex; justify-content: flex-end; margin-top: -4px;">
+                          <button type="button" class="btn small frame-chip-btn" id="btnFrameUseFullDuration">
+                            Pakai Durasi Penuh
+                          </button>
+                        </div>
 
-                        <!-- 2. Bentuk Bingkai -->
+                        <!-- 2. Bentuk & Gaya Bingkai -->
                         <div class="form-row three-col">
                           <div class="form-group" style="margin: 0;">
                             <label class="form-label" for="inputFrameWidthPct">
@@ -2078,19 +2110,80 @@
                             </select>
                           </div>
                           <div class="form-group" style="margin: 0;">
-                            <label class="form-label" for="selectFrameShadow">Bayangan</label>
+                            <label class="form-label" for="selectFrameBorder">Gaya Bingkai</label>
+                            <select class="input" id="selectFrameBorder">
+                              <option value="none">Tanpa Border</option>
+                              <option value="thin_white">Garis Putih Tipis</option>
+                              <option value="warm_cream">Krem Hangat</option>
+                              <option value="glass">Kaca Halus</option>
+                              <option value="polaroid">Polaroid Lookbook</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <!-- 3. Gerak Halus & Tone Warna -->
+                        <div class="form-row three-col">
+                          <div class="form-group" style="margin: 0;">
+                            <label class="form-label" for="selectFrameHookAnim">Animasi Hook</label>
+                            <select class="input" id="selectFrameHookAnim">
+                              <option value="fade_in">Fade Naik Halus</option>
+                              <option value="gentle_pop">Pop Lembut</option>
+                              <option value="soft_float">Melayang Halus</option>
+                              <option value="static">Diam (Statis)</option>
+                            </select>
+                          </div>
+                          <div class="form-group" style="margin: 0;">
+                            <label class="form-label" for="selectFrameBgMotion">Gerak Background</label>
+                            <select class="input" id="selectFrameBgMotion">
+                              <option value="slow_zoom">Zoom Pelan</option>
+                              <option value="gentle_pan">Geser Halus</option>
+                              <option value="none">Diam (Statis)</option>
+                            </select>
+                          </div>
+                          <div class="form-group" style="margin: 0;">
+                            <label class="form-label" for="selectFrameVideoFilter">Tone Warna Video</label>
+                            <select class="input" id="selectFrameVideoFilter">
+                              <option value="none">Asli</option>
+                              <option value="clean_bright">Clean Bright</option>
+                              <option value="warm_editorial">Warm Editorial</option>
+                              <option value="soft_film">Soft Film</option>
+                              <option value="vivid_crisp">Vivid Crisp</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <!-- 4. Bayangan, Progress Bar & CTA Akhir -->
+                        <div class="form-row two-col">
+                          <div class="form-group" style="margin: 0;">
+                            <label class="form-label" for="selectFrameShadow">Bayangan Bingkai</label>
                             <select class="input" id="selectFrameShadow">
                               <option value="soft">Lembut</option>
                               <option value="deep">Tegas</option>
                               <option value="none">Tanpa Bayangan</option>
                             </select>
                           </div>
+                          <div class="form-group" style="margin: 0;">
+                            <label class="form-label" for="inputFrameEndingCtaText">Teks CTA Akhir (3,5d
+                              terakhir)</label>
+                            <input type="text" class="input" id="inputFrameEndingCtaText"
+                              placeholder="Kosong = otomatis Link di bio · No. XXX">
+                          </div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+                          <label class="check-inline" style="font-size: 11.5px;">
+                            <input type="checkbox" id="chkFrameShowEndingCta" checked>
+                            <span>CTA Nomor Bio di akhir video</span>
+                          </label>
+                          <label class="check-inline" style="font-size: 11.5px;">
+                            <input type="checkbox" id="chkFrameShowProgressBar" checked>
+                            <span>Garis progress tipis di bingkai</span>
+                          </label>
                         </div>
 
-                        <!-- 3. Suara -->
+                        <!-- 5. Suara (otomatis fade-in & fade-out halus) -->
                         <div class="form-row two-col">
                           <div class="form-group" style="margin: 0;">
-                            <label class="form-label" for="selectFrameAudioMode">Suara Video</label>
+                            <label class="form-label" for="selectFrameAudioMode">Suara Video (auto fade)</label>
                             <select class="input" id="selectFrameAudioMode">
                               <option value="original">Suara Asli Video</option>
                               <option value="original_plus_bgm">Suara Asli + BGM</option>
@@ -2146,8 +2239,9 @@
                           placeholder="Link Tokopedia / TikTok Shop 1 opsional">
                       </div>
                       <div class="form-row two-col" style="margin-top: 6px;">
-                        <input class="input" type="text" id="inputFrameCategory"
-                          placeholder="Kategori Produk 1 (mis. Fashion Muslim)">
+                        <input class="input" type="text" id="inputFrameCategory" list="frameLinkInBioCategoriesList"
+                          placeholder="Kategori Produk 1 (otomatis ikut web Link-in-Bio)">
+                        <datalist id="frameLinkInBioCategoriesList"></datalist>
                         <input class="input" type="text" id="inputFramePrice"
                           placeholder="Kisaran harga opsional (mis. ~Rp45rb)">
                       </div>
@@ -2182,7 +2276,7 @@
                         <div class="form-row two-col">
                           <input class="input" type="text" id="inputFrameProductName2"
                             placeholder="Nama Produk 2 (wajib diisi agar jelas di Bio)">
-                          <input class="input" type="text" id="inputFrameCategory2"
+                          <input class="input" type="text" id="inputFrameCategory2" list="frameLinkInBioCategoriesList"
                             placeholder="Kategori 2 opsional (kosong = ikut Produk 1)">
                         </div>
                         <div class="form-row two-col" style="margin-top: 6px;">
@@ -2350,7 +2444,12 @@
                           <div class="frame-live-empty" id="frameLiveEmpty">Pilih video atau tempel link TikTok / IG
                           </div>
                           <div class="frame-live-center-wm" id="frameLiveCenterWm">@spillbyna</div>
+                          <div class="frame-live-progress-bar" id="frameLiveProgressBar">
+                            <div class="frame-live-progress-fill" id="frameLiveProgressFill"></div>
+                          </div>
+                          <div class="frame-live-polaroid-chin" id="frameLivePolaroidChin" style="display: none;"></div>
                         </div>
+                        <div class="frame-live-ending-cta" id="frameLiveEndingCta" style="display: none;"></div>
                         <div class="frame-live-bottom-wm" id="frameLiveBottomWm">@spillbyna</div>
                       </div>
 
@@ -3984,10 +4083,10 @@
               <div class="form-group" style="margin: 0;">
                 <label class="form-label" for="inputFrameAiModel" style="font-size: 11.5px;">Model ID OpenRouter</label>
                 <input class="input" type="text" id="inputFrameAiModel" list="frameAiModelPresets"
-                  value="nvidia/nemotron-3-ultra-550b-a55b:free"
-                  placeholder="nvidia/nemotron-3-ultra-550b-a55b:free">
+                  value="nvidia/nemotron-3-ultra-550b-a55b:free" placeholder="nvidia/nemotron-3-ultra-550b-a55b:free">
                 <datalist id="frameAiModelPresets">
-                  <option value="nvidia/nemotron-3-ultra-550b-a55b:free">NVIDIA Nemotron 3 Ultra 550B (Rekomendasi)</option>
+                  <option value="nvidia/nemotron-3-ultra-550b-a55b:free">NVIDIA Nemotron 3 Ultra 550B (Rekomendasi)
+                  </option>
                   <option value="nvidia/nemotron-3.5-super-vl:free">NVIDIA Nemotron 3.5 Super (Cepat)</option>
                   <option value="meta/muse-ember-1.1:free">Meta Muse Ember 1.1 (Cepat)</option>
                   <option value="google/gemma-4-31b-it:free">Google Gemma 4 31B</option>
@@ -4044,6 +4143,18 @@
                 pakai)</span>
             </div>
             <div class="frame-ai-hooks-grid" id="frameAiHooksList"></div>
+          </div>
+
+          <!-- Hook Tahap 2 (Paruh Kedua Video, opsional) -->
+          <div class="frame-ai-studio-box" id="frameAiHook2Box" style="display: none;">
+            <div style="min-width: 0; flex: 1;">
+              <div style="font-size: 11.5px; font-weight: 600; color: var(--text-main);">Hook Tahap 2 (Paruh Kedua Video)</div>
+              <div id="frameAiHook2Preview" class="frame-ai-hook-text" style="margin-top: 3px; white-space: pre-line;"></div>
+            </div>
+            <div style="display: flex; gap: 6px; flex-shrink: 0;">
+              <button type="button" class="btn small" id="btnFrameAiClearHook2" title="Kosongkan Hook Tahap 2 jika hanya ingin 1 hook">Kosongkan</button>
+              <button type="button" class="btn small primary" id="btnFrameAiApplyHook2">Pakai</button>
+            </div>
           </div>
 
           <!-- Rekomendasi Gaya Tulisan (Background aktif tidak diubah) -->

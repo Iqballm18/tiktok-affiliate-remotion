@@ -4,8 +4,12 @@ import {
   Audio,
   CalculateMetadataFunction,
   Img,
+  Loop,
   OffthreadVideo,
+  interpolate,
+  spring,
   staticFile,
+  useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
 import { z } from 'zod';
@@ -21,6 +25,8 @@ export const frameAffiliateSchema = z.object({
   isPlaceholder: z.boolean().optional(),
   startSec: z.number().default(0),
   endSec: z.number().default(15),
+  playbackRate: z.number().min(0.75).max(1.5).default(1),
+  videoFilter: z.enum(['none', 'clean_bright', 'warm_editorial', 'soft_film', 'vivid_crisp']).default('none'),
 
   // Latar belakang 9:16
   bgMode: z.enum(['preset', 'custom_image', 'custom_video', 'blur_video']).default('preset'),
@@ -38,11 +44,14 @@ export const frameAffiliateSchema = z.object({
     .default('satin_blush'),
   bgPresetImageSrc: z.string().optional(),
   bgCustomSrc: z.string().optional(),
+  bgCustomDurationSec: z.number().optional(),
   bgDimOpacity: z.number().min(0).max(0.65).default(0),
+  bgMotion: z.enum(['none', 'slow_zoom', 'gentle_pan']).default('slow_zoom'),
 
-  // Hook di atas bingkai video
+  // Hook di atas bingkai video (+ opsional Hook tahap 2 di tengah video)
   hookText: z.string().default('Kembaran sweater\nw/ my bestie'),
-  // Id template hook (24 template, lihat web/hook-templates.js). Kunci lama otomatis dipetakan.
+  hookText2: z.string().default(''),
+  // Id template hook (lihat web/hook-templates.js). Kunci lama otomatis dipetakan.
   hookFont: z.string().default('serif_editorial'),
   hookColor: z.string().default(''),
   hookAccentColor: z.string().default(''),
@@ -51,15 +60,21 @@ export const frameAffiliateSchema = z.object({
   autoHookPalette: z.record(z.string(), z.unknown()).optional(),
   autoWmPalette: z.record(z.string(), z.unknown()).optional(),
   hookSize: z.number().min(28).max(96).default(58),
-  hookAnimation: z.enum(['soft_float', 'gentle_pop', 'fade_in', 'static']).default('static'),
+  hookAnimation: z.enum(['soft_float', 'gentle_pop', 'fade_in', 'static']).default('fade_in'),
 
   // Proporsi & gaya bingkai video tengah
   frameWidthPct: z.number().min(48).max(92).default(85),
   frameAspect: z.enum(['9_16', '4_5', '3_4', '1_1']).default('9_16'),
   frameRadius: z.number().min(0).max(56).default(0),
-  frameBorder: z.enum(['none', 'thin_white', 'warm_cream', 'glass']).default('none'),
+  frameBorder: z.enum(['none', 'thin_white', 'warm_cream', 'glass', 'polaroid']).default('none'),
   frameShadow: z.enum(['none', 'soft', 'deep']).default('soft'),
   frameOffsetY: z.number().min(-120).max(120).default(24),
+  showProgressBar: z.boolean().default(true),
+
+  // CTA Nomor Bio halus di 3-4 detik terakhir
+  showEndingCta: z.boolean().default(true),
+  endingCtaText: z.string().default(''),
+  videoNo: z.string().optional(),
 
   // Watermark bawah & tengah transparan anti-repost
   bottomWatermark: z.string().default('@spillbyna'),
@@ -84,21 +99,28 @@ export const defaultFrameAffiliateProps: FrameAffiliateProps = {
   isPlaceholder: true,
   startSec: 0,
   endSec: 12,
+  playbackRate: 1,
+  videoFilter: 'none',
   bgMode: 'preset',
   bgPreset: 'satin_blush',
   bgDimOpacity: 0,
+  bgMotion: 'slow_zoom',
   hookText: 'Kembaran sweater\nw/ my bestie',
+  hookText2: '',
   hookFont: 'serif_editorial',
   hookColor: '',
   hookAccentColor: '',
   hookSize: 58,
-  hookAnimation: 'static',
+  hookAnimation: 'fade_in',
   frameWidthPct: 85,
   frameAspect: '9_16',
   frameRadius: 0,
   frameBorder: 'none',
   frameShadow: 'soft',
   frameOffsetY: 24,
+  showProgressBar: true,
+  showEndingCta: true,
+  endingCtaText: '',
   bottomWatermark: '@spillbyna',
   bottomWatermarkFont: 'clean',
   bottomWatermarkColor: '',
@@ -117,11 +139,20 @@ export const calculateFrameAffiliateMetadata: CalculateMetadataFunction<FrameAff
   if (props.renderMode === 'cover') {
     return { durationInFrames: 1, fps: targetFps };
   }
-  const spanSec = Math.max(1, (props.endSec || 12) - (props.startSec || 0));
+  const rate = Math.min(1.5, Math.max(0.75, Number(props.playbackRate) || 1));
+  const spanSec = Math.max(1, ((props.endSec || 12) - (props.startSec || 0)) / rate);
   return {
     durationInFrames: Math.max(1, Math.round(spanSec * targetFps)),
     fps: targetFps,
   };
+};
+
+const VIDEO_FILTER_CSS: Record<string, string> = {
+  none: 'none',
+  clean_bright: 'brightness(1.06) contrast(1.04) saturate(1.06)',
+  warm_editorial: 'brightness(1.03) contrast(1.04) saturate(1.08) sepia(0.11)',
+  soft_film: 'brightness(1.04) contrast(0.96) saturate(0.94) sepia(0.08)',
+  vivid_crisp: 'brightness(1.02) contrast(1.09) saturate(1.16)',
 };
 
 interface PresetPaletteInfo {
@@ -217,8 +248,10 @@ function resolveAspectRatio(aspect: FrameAffiliateProps['frameAspect']): number 
 export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
   loadThemeFonts();
 
-  const { fps, width, height } = useVideoConfig();
+  const frame = useCurrentFrame();
+  const { fps, width, height, durationInFrames } = useVideoConfig();
   const isCover = props.renderMode === 'cover';
+  const rate = Math.min(1.5, Math.max(0.75, Number(props.playbackRate) || 1));
 
   const presetInfo = PRESET_STYLES[props.bgPreset] || PRESET_STYLES.satin_blush;
   // Warna Auto: palet dari web studio (hasil sampling background asli: foto/video/preset).
@@ -260,12 +293,82 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
     Boolean(props.bgmTrack) &&
     (props.audioMode === 'bgm_only' || props.audioMode === 'original_plus_bgm');
 
-  // Tulisan Hook tampil langsung dari frame 0 tanpa transisi awal
-  const hookOpacity = 1;
-  const hookTranslateY = 0;
-  const hookScale = 1;
+  // 1. Micro-Motion Halus untuk Hook (tetap terbaca jelas di frame 0 / thumbnail)
+  let hookOpacity = 1;
+  let hookTranslateY = 0;
+  let hookScale = 1;
+  const animMode = isCover ? 'static' : (props.hookAnimation || 'fade_in');
+  if (animMode === 'fade_in') {
+    hookOpacity = interpolate(frame, [0, Math.max(1, Math.round(fps * 0.45))], [0.76, 1], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    hookTranslateY = interpolate(frame, [0, Math.max(1, Math.round(fps * 0.45))], [10, 0], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+  } else if (animMode === 'gentle_pop') {
+    const sp = spring({ frame, fps, config: { damping: 16, stiffness: 140, mass: 0.8 } });
+    hookScale = 0.94 + sp * 0.06;
+    hookOpacity = 0.82 + sp * 0.18;
+  } else if (animMode === 'soft_float') {
+    const enter = interpolate(frame, [0, Math.max(1, Math.round(fps * 0.4))], [0, 1], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    hookOpacity = 0.8 + enter * 0.2;
+    hookTranslateY = Math.sin((frame / Math.max(1, fps)) * 2.1) * 3.5;
+  }
 
-  // Gaya border & bayangan bingkai video
+  // 2. Micro-Motion Halus untuk Background (Slow Zoom / Gentle Pan)
+  const bgMotionMode = isCover ? 'none' : (props.bgMotion || 'slow_zoom');
+  let bgMotionTransform = 'scale(1)';
+  if (bgMotionMode === 'slow_zoom') {
+    const s = interpolate(frame, [0, Math.max(1, durationInFrames - 1)], [1.0, 1.07], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    bgMotionTransform = `scale(${s.toFixed(4)})`;
+  } else if (bgMotionMode === 'gentle_pan') {
+    const tx = interpolate(frame, [0, Math.max(1, durationInFrames - 1)], [-1.6, 1.6], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    bgMotionTransform = `scale(1.07) translateX(${tx.toFixed(3)}%)`;
+  }
+
+  // 2b. Durasi loop untuk background video kustom (otomatis terulang menyesuaikan durasi video utama)
+  const bgCustomDurSec = Math.max(0.5, Number(props.bgCustomDurationSec) || 6);
+  const bgLoopFrames = Math.max(
+    1,
+    Math.floor(bgCustomDurSec * fps) - (bgCustomDurSec > 0.5 ? 1 : 0)
+  );
+
+  // 3. Hook 2 Tahap (crossfade halus di tengah video jika hookText2 diisi)
+  const hasHook2 = !isCover && Boolean(props.hookText2 && props.hookText2.trim());
+  const switchFrame = Math.min(Math.round(fps * 4.5), Math.round(durationInFrames * 0.48));
+  const fadeFrames = Math.max(6, Math.round(fps * 0.35));
+  const hook1StageOpacity = hasHook2
+    ? interpolate(frame, [switchFrame - fadeFrames, switchFrame], [1, 0], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    })
+    : 1;
+  const hook2StageOpacity = hasHook2
+    ? interpolate(frame, [switchFrame, switchFrame + fadeFrames], [0, 1], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    })
+    : 0;
+  const showSecondHookNow = hasHook2 && frame >= switchFrame;
+  const activeHookLines = String((showSecondHookNow ? props.hookText2 : props.hookText) || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l, idx, arr) => l.length > 0 || arr.length === 1);
+  const activeHookStageOpacity = showSecondHookNow ? hook2StageOpacity : hook1StageOpacity;
+
+  // 4. Gaya border & bayangan bingkai video (termasuk Polaroid Lookbook)
+  const isPolaroid = props.frameBorder === 'polaroid';
   const borderStyle: React.CSSProperties =
     props.frameBorder === 'thin_white'
       ? { border: '3px solid rgba(255, 255, 255, 0.88)' }
@@ -273,9 +376,9 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
         ? { border: '6px solid #FAF5EE' }
         : props.frameBorder === 'glass'
           ? {
-              border: '2px solid rgba(255, 255, 255, 0.55)',
-              outline: '8px solid rgba(255, 255, 255, 0.16)',
-            }
+            border: '2px solid rgba(255, 255, 255, 0.55)',
+            outline: '8px solid rgba(255, 255, 255, 0.16)',
+          }
           : {};
 
   const shadowCss =
@@ -285,19 +388,64 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
         ? '0 16px 42px rgba(42, 28, 26, 0.16), 0 4px 14px rgba(42, 28, 26, 0.08)'
         : 'none';
 
-  // Template Hook (24 gaya) dari modul bersama, identik dengan pratinjau web studio
-  const hookLines = String(props.hookText || '')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l, idx, arr) => l.length > 0 || arr.length === 1);
+  // Template Hook dari modul bersama, identik dengan pratinjau web studio
   const hookRender = HookTemplates.render(props.hookFont, {
-    lines: hookLines,
+    lines: activeHookLines,
     size: props.hookSize || 58,
     scale: 1,
     palette: hookPalette,
     userColor: props.hookColor || '',
     accentColor: props.hookAccentColor || '',
   });
+
+  // 5. Filter tone warna video & progress bar tipis
+  const videoFilterCss = VIDEO_FILTER_CSS[props.videoFilter || 'none'] || 'none';
+  const progressPct = isCover
+    ? 0
+    : interpolate(frame, [0, Math.max(1, durationInFrames - 1)], [0, 100], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+
+  // 6. CTA Nomor Bio halus di 3,5 detik terakhir
+  const cleanVideoNo = String(props.videoNo || '').trim();
+  const resolvedEndingCta = String(props.endingCtaText || '').trim()
+    || (cleanVideoNo ? `Link di bio · No. ${cleanVideoNo}` : 'Link ada di bio');
+  const ctaStartFrame = Math.max(
+    Math.round(durationInFrames * 0.45),
+    durationInFrames - Math.round(fps * 3.5)
+  );
+  const ctaFadeFrames = Math.max(8, Math.round(fps * 0.45));
+  const ctaVisible = !isCover && props.showEndingCta !== false && Boolean(resolvedEndingCta);
+  const ctaOpacity = ctaVisible
+    ? interpolate(frame, [ctaStartFrame, ctaStartFrame + ctaFadeFrames], [0, 1], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    })
+    : 0;
+  const ctaTranslateY = ctaVisible
+    ? interpolate(frame, [ctaStartFrame, ctaStartFrame + ctaFadeFrames], [14, 0], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    })
+    : 14;
+  const ctaBgDark = !(wmPalette as { isDarkBg?: boolean })?.isDarkBg;
+
+  // 7. Audio fade-in & fade-out halus (BGM & suara asli)
+  const getAudioVolume = (f: number, baseVol: number, fadeInSec: number, fadeOutSec: number) => {
+    const fadeInF = Math.max(1, Math.round(fps * fadeInSec));
+    const fadeOutF = Math.max(1, Math.round(fps * fadeOutSec));
+    const inGain = interpolate(f, [0, fadeInF], [0, 1], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    const outStart = Math.max(fadeInF, durationInFrames - fadeOutF);
+    const outGain = interpolate(f, [outStart, Math.max(outStart + 1, durationInFrames - 1)], [1, 0], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    return Math.max(0, baseVol * inGain * outGain);
+  };
 
   const hasValidMainVideo = Boolean(props.videoSrc && !props.isPlaceholder);
   const hasMediaBg =
@@ -307,8 +455,13 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
 
   return (
     <AbsoluteFill style={{ backgroundColor: '#0d0e11', overflow: 'hidden' }}>
-      {/* 1. LAYER BACKGROUND 9:16 */}
-      <AbsoluteFill style={{ background: hasMediaBg ? '#0d0e11' : presetInfo.cssBackground }}>
+      {/* 1. LAYER BACKGROUND 9:16 (dengan Slow Zoom / Gentle Pan halus) */}
+      <AbsoluteFill
+        style={{
+          background: hasMediaBg ? '#0d0e11' : presetInfo.cssBackground,
+          transform: props.bgMode !== 'blur_video' ? bgMotionTransform : undefined,
+        }}
+      >
         {props.bgMode === 'preset' && props.bgPresetImageSrc ? (
           <Img
             src={staticFile(props.bgPresetImageSrc)}
@@ -324,11 +477,21 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
         ) : null}
 
         {props.bgMode === 'custom_video' && props.bgCustomSrc ? (
-          <OffthreadVideo
-            src={staticFile(props.bgCustomSrc)}
-            muted
-            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-          />
+          isCover ? (
+            <OffthreadVideo
+              src={staticFile(props.bgCustomSrc)}
+              muted
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            />
+          ) : (
+            <Loop durationInFrames={bgLoopFrames}>
+              <OffthreadVideo
+                src={staticFile(props.bgCustomSrc)}
+                muted
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            </Loop>
+          )
         ) : null}
 
         {props.bgMode === 'blur_video' && hasValidMainVideo ? (
@@ -336,6 +499,7 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
             src={staticFile(props.videoSrc)}
             startFrom={startFromFrames}
             endAt={endAtFrames}
+            playbackRate={rate}
             muted
             style={{
               width: '100%',
@@ -370,12 +534,12 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
         }}
       >
         {/* Hook Teks di Atas Bingkai Video */}
-        {props.hookText && props.hookText.trim() ? (
+        {activeHookLines.length && activeHookLines.some((l) => l.length > 0) ? (
           <div
             style={{
               maxWidth: 920,
-              marginBottom: 34,
-              opacity: hookOpacity,
+              marginBottom: isPolaroid ? 26 : 34,
+              opacity: hookOpacity * activeHookStageOpacity,
               ...(hookRender.box as React.CSSProperties),
               transform: [`translateY(${hookTranslateY}px) scale(${hookScale})`, (hookRender.box as React.CSSProperties).transform]
                 .filter(Boolean)
@@ -396,86 +560,183 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
           </div>
         ) : null}
 
-        {/* Bingkai Video Tengah */}
+        {/* Bingkai Video Tengah (mendukung gaya Polaroid Lookbook & border editorial) */}
         <div
-          style={{
-            position: 'relative',
-            width: boxWidth,
-            height: boxHeight,
-            borderRadius: props.frameRadius || 0,
-            overflow: 'hidden',
-            boxShadow: shadowCss,
-            backgroundColor: '#18181B',
-            flexShrink: 0,
-            ...borderStyle,
-          }}
+          style={
+            isPolaroid
+              ? {
+                backgroundColor: '#FAF8F4',
+                padding: '16px 16px 46px 16px',
+                borderRadius: Math.max(8, props.frameRadius || 10),
+                boxShadow: shadowCss || '0 22px 54px rgba(24, 16, 14, 0.24)',
+                flexShrink: 0,
+                position: 'relative',
+              }
+              : {
+                flexShrink: 0,
+                position: 'relative',
+              }
+          }
         >
-          {hasValidMainVideo ? (
-            <OffthreadVideo
-              src={staticFile(props.videoSrc)}
-              startFrom={startFromFrames}
-              endAt={endAtFrames}
-              muted={!playOriginalAudio}
-              volume={playOriginalAudio ? props.videoVolume : 0}
-              style={{
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-              }}
-            />
-          ) : (
-            <AbsoluteFill
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: 'linear-gradient(160deg, #27272A 0%, #18181B 100%)',
-                color: 'rgba(255,255,255,0.65)',
-                fontFamily: 'Inter, sans-serif',
-                fontSize: 28,
-                fontWeight: 600,
-                padding: 40,
-                textAlign: 'center',
-              }}
-            >
-              Pilih atau tempel link video TikTok / IG
-            </AbsoluteFill>
-          )}
-
-          {/* Watermark Tengah Transparan (Anti-Repost) */}
-          {props.centerWatermark && props.centerWatermark.trim() && props.centerWatermarkOpacity > 0 ? (
-            <AbsoluteFill
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                pointerEvents: 'none',
-              }}
-            >
-              <span
+          <div
+            style={{
+              position: 'relative',
+              width: isPolaroid ? Math.round(boxWidth * 0.94) : boxWidth,
+              height: isPolaroid ? Math.round(boxHeight * 0.94) : boxHeight,
+              borderRadius: isPolaroid ? Math.max(0, (props.frameRadius || 0) - 4) : (props.frameRadius || 0),
+              overflow: 'hidden',
+              boxShadow: isPolaroid ? 'none' : shadowCss,
+              backgroundColor: '#18181B',
+              flexShrink: 0,
+              ...borderStyle,
+            }}
+          >
+            {hasValidMainVideo ? (
+              <OffthreadVideo
+                src={staticFile(props.videoSrc)}
+                startFrom={startFromFrames}
+                endAt={endAtFrames}
+                playbackRate={rate}
+                muted={!playOriginalAudio}
+                volume={
+                  playOriginalAudio
+                    ? (f) => getAudioVolume(f, props.videoVolume ?? 1, 0.2, 0.55)
+                    : 0
+                }
                 style={{
-                  fontFamily: bottomWmStyle.fontFamily,
-                  fontWeight: bottomWmStyle.fontWeight,
-                  fontStyle: bottomWmStyle.fontStyle as React.CSSProperties['fontStyle'],
-                  fontSize: Math.round((props.bottomWatermarkSize || 29) * bottomWmStyle.fontScale * 1.04),
-                  letterSpacing: bottomWmStyle.letterSpacing,
-                  textTransform: bottomWmStyle.textTransform as React.CSSProperties['textTransform'],
-                  color: `rgba(255, 255, 255, ${props.centerWatermarkOpacity})`,
-                  textShadow: `0 1px 6px rgba(0, 0, 0, ${Math.min(0.35, props.centerWatermarkOpacity)})`,
-                  userSelect: 'none',
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  filter: videoFilterCss,
+                }}
+              />
+            ) : (
+              <AbsoluteFill
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'linear-gradient(160deg, #27272A 0%, #18181B 100%)',
+                  color: 'rgba(255,255,255,0.65)',
+                  fontFamily: 'Inter, sans-serif',
+                  fontSize: 28,
+                  fontWeight: 600,
+                  padding: 40,
+                  textAlign: 'center',
                 }}
               >
-                {props.centerWatermark.trim()}
-              </span>
-            </AbsoluteFill>
+                Pilih atau tempel link video TikTok / IG
+              </AbsoluteFill>
+            )}
+
+            {/* Watermark Tengah Transparan (Anti-Repost) */}
+            {props.centerWatermark && props.centerWatermark.trim() && props.centerWatermarkOpacity > 0 ? (
+              <AbsoluteFill
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  pointerEvents: 'none',
+                }}
+              >
+                <span
+                  style={{
+                    fontFamily: bottomWmStyle.fontFamily,
+                    fontWeight: bottomWmStyle.fontWeight,
+                    fontStyle: bottomWmStyle.fontStyle as React.CSSProperties['fontStyle'],
+                    fontSize: Math.round((props.bottomWatermarkSize || 29) * bottomWmStyle.fontScale * 1.04),
+                    letterSpacing: bottomWmStyle.letterSpacing,
+                    textTransform: bottomWmStyle.textTransform as React.CSSProperties['textTransform'],
+                    color: `rgba(255, 255, 255, ${props.centerWatermarkOpacity})`,
+                    textShadow: `0 1px 6px rgba(0, 0, 0, ${Math.min(0.35, props.centerWatermarkOpacity)})`,
+                    userSelect: 'none',
+                  }}
+                >
+                  {props.centerWatermark.trim()}
+                </span>
+              </AbsoluteFill>
+            ) : null}
+
+            {/* Garis Progress Tipis Estetik di Tepi Bawah Dalam Bingkai */}
+            {!isCover && props.showProgressBar !== false ? (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 5,
+                  backgroundColor: 'rgba(255, 255, 255, 0.22)',
+                  pointerEvents: 'none',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${progressPct.toFixed(2)}%`,
+                    height: '100%',
+                    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+                    boxShadow: '0 0 8px rgba(255, 255, 255, 0.45)',
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
+
+          {isPolaroid && cleanVideoNo ? (
+            <div
+              style={{
+                position: 'absolute',
+                left: 20,
+                right: 20,
+                bottom: 12,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontFamily: 'DM Sans, Inter, sans-serif',
+                fontSize: 18,
+                fontWeight: 600,
+                letterSpacing: '0.08em',
+                color: '#6B625C',
+                textTransform: 'uppercase',
+              }}
+            >
+              <span>{props.bottomWatermark?.trim() || '@spillbyna'}</span>
+              <span>NO. {cleanVideoNo}</span>
+            </div>
           ) : null}
         </div>
 
-        {/* Watermark Bawah Bingkai */}
-        {props.bottomWatermark && props.bottomWatermark.trim() ? (
+        {/* CTA Nomor Bio Halus di 3-4 Detik Terakhir */}
+        {ctaVisible && ctaOpacity > 0.01 ? (
           <div
             style={{
-              marginTop: 26,
+              marginTop: 22,
+              opacity: ctaOpacity,
+              transform: `translateY(${ctaTranslateY.toFixed(2)}px)`,
+              padding: '10px 24px',
+              borderRadius: 999,
+              backgroundColor: ctaBgDark ? 'rgba(24, 20, 18, 0.78)' : 'rgba(255, 255, 255, 0.90)',
+              border: ctaBgDark
+                ? '1px solid rgba(255, 255, 255, 0.16)'
+                : '1px solid rgba(24, 20, 18, 0.12)',
+              color: ctaBgDark ? '#FAF7F2' : '#1E1A18',
+              fontFamily: 'DM Sans, Plus Jakarta Sans, Inter, sans-serif',
+              fontSize: 24,
+              fontWeight: 600,
+              letterSpacing: '0.02em',
+              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.16)',
+              textAlign: 'center',
+            }}
+          >
+            {resolvedEndingCta}
+          </div>
+        ) : null}
+
+        {/* Watermark Bawah Bingkai */}
+        {props.bottomWatermark && props.bottomWatermark.trim() && !isPolaroid ? (
+          <div
+            style={{
+              marginTop: ctaVisible && ctaOpacity > 0.01 ? 14 : 26,
               fontFamily: bottomWmStyle.fontFamily,
               fontWeight: bottomWmStyle.fontWeight,
               fontStyle: bottomWmStyle.fontStyle as React.CSSProperties['fontStyle'],
@@ -492,9 +753,13 @@ export const FrameAffiliateVideo: React.FC<FrameAffiliateProps> = (props) => {
         ) : null}
       </AbsoluteFill>
 
-      {/* 3. MUSIK LATAR OPSIONAL */}
+      {/* 3. MUSIK LATAR OPSIONAL (dengan Fade-In 0.5s & Fade-Out 1.2s Halus) */}
       {playBgmAudio && props.bgmTrack ? (
-        <Audio src={staticFile(props.bgmTrack)} volume={props.bgmVolume ?? 0.25} loop />
+        <Audio
+          src={staticFile(props.bgmTrack)}
+          volume={(f) => getAudioVolume(f, props.bgmVolume ?? 0.25, 0.5, 1.2)}
+          loop
+        />
       ) : null}
     </AbsoluteFill>
   );

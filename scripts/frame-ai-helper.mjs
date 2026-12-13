@@ -13,6 +13,26 @@ import { spawn } from 'node:child_process';
 export const DEFAULT_AI_BASE_URL = 'https://openrouter.ai/api/v1';
 export const DEFAULT_AI_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
+export const DEFAULT_LINK_IN_BIO_CATEGORIES = [
+  'Fashion Wanita',
+  'Fashion Muslim',
+  'Blouse',
+  'Hijab',
+  'Abaya',
+  'One Set',
+  'Atasan',
+  'Rok',
+  'Outer',
+  'Tunic',
+  'Mukenah',
+  'Flatshoes',
+  'Tas',
+  'Dompet',
+  'Aksesoris',
+  'Parfum',
+  'Fashion Anak',
+];
+
 const OPENROUTER_FREE_FALLBACK_MODELS = [
   'nvidia/nemotron-3-ultra-550b-a55b:free',
   'nvidia/nemotron-3.5-super-vl:free',
@@ -104,12 +124,24 @@ export function maskApiKey(key) {
  * (seluruh Contoh Rasa Bahasa, aturan anti-slop v3, dan Aturan Caption lengkap),
  * namun disesuaikan agar bekerja hanya dari Nama Produk, Kategori, dan Nomor Video (tanpa gambar).
  */
-export function buildFrameTextOnlyPrompt({ docsDir = '', productName = '', category = '', videoNo = '', extraNotes = '' }) {
+export function buildFrameTextOnlyPrompt({
+  docsDir = '',
+  productName = '',
+  category = '',
+  videoNo = '',
+  extraNotes = '',
+  allowedCategories = DEFAULT_LINK_IN_BIO_CATEGORIES,
+}) {
   const cleanName = String(productName || '').trim();
-  const cleanCat = String(category || '').trim() || 'Fashion';
+  const catList = Array.isArray(allowedCategories) && allowedCategories.length
+    ? allowedCategories
+    : DEFAULT_LINK_IN_BIO_CATEGORIES;
+  const matchedCat = normalizeBioCategory(category, catList);
+  const cleanCat = matchedCat || String(category || '').trim() || '(pilih 1 paling cocok dari daftar kategori resmi web Bio)';
   const cleanNo = String(videoNo || '').trim() || '[NO]';
   const cleanExtra = String(extraNotes || '').trim();
   const nameWithNotes = cleanExtra ? `${cleanName} (${cleanExtra})` : cleanName;
+  const catListText = catList.join(', ');
 
   if (docsDir) {
     const promptFilePath = path.join(docsDir, 'prompt-gemini-hook-bingkai.md');
@@ -122,7 +154,7 @@ export function buildFrameTextOnlyPrompt({ docsDir = '', productName = '', categ
         fullPrompt = fullPrompt
           .replace(
             /TUGAS:\r?\n[^\r\n]+/,
-            'TUGAS:\nBerdasarkan Nama produk dan Kategori yang saya berikan di bagian bawah (tanpa lampiran gambar/video), tulis 5 pilihan HOOK 2 BARIS untuk ruang latar atas video bingkai 9:16, lalu rekomendasi tampilan studio dan caption siap posting.'
+            'TUGAS:\nBerdasarkan Nama produk dan Kategori yang saya berikan di bagian bawah (tanpa lampiran gambar/video), tulis 5 pilihan HOOK 2 BARIS untuk ruang latar atas video bingkai 9:16, 1 HOOK TAHAP 2 untuk paruh kedua video, lalu rekomendasi tampilan studio dan caption siap posting.'
           )
           .replace(
             /LANGKAH ANALISIS \(JANGAN DILEWATI\):[\s\S]*?(?=\r?\nTUJUAN HOOK:)/,
@@ -130,6 +162,7 @@ export function buildFrameTextOnlyPrompt({ docsDir = '', productName = '', categ
           )
           .replace(/^Nama \/ detail produk:.*$/m, `Nama / detail produk: ${nameWithNotes}`)
           .replace(/^Kategori:.*$/m, `Kategori: ${cleanCat}`)
+          .replace(/^Daftar kategori resmi web Bio:.*$/m, `Daftar kategori resmi web Bio: ${catListText}`)
           .replace(/^Nomor Bio \(opsional, mis\. 001\):.*$/m, `Nomor Bio (opsional, mis. 001): ${cleanNo}`);
         return fullPrompt;
       }
@@ -142,6 +175,7 @@ export function buildFrameTextOnlyPrompt({ docsDir = '', productName = '', categ
     'DATA PRODUK:',
     `Nama produk: ${nameWithNotes}`,
     `Kategori: ${cleanCat}`,
+    `Daftar kategori resmi web Bio: ${catListText}`,
     `Nomor keranjang / bio: ${cleanNo}`,
   ].join('\n');
 }
@@ -302,6 +336,16 @@ export function parseFrameAiResponse(rawText) {
     }
   }
 
+  // Parse HOOK TAHAP 2 (opsional, untuk paruh kedua video)
+  const hook2Raw = sections.get('HOOK TAHAP 2') || sections.get('HOOK 2 TAHAP') || sections.get('HOOK LANJUTAN') || '';
+  const hook2Extracted = extractCodeBlockOrPlain(hook2Raw).content;
+  const hookText2 = hook2Extracted
+    .split('\n')
+    .map(l => cleanNoEmDash(l))
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('\n');
+
   // Parse TAMPILAN STUDIO
   const studioRaw = sections.get('TAMPILAN STUDIO') || '';
   const bgMatch = studioRaw.match(/^Background\s*:\s*(.+)$/im);
@@ -324,6 +368,9 @@ export function parseFrameAiResponse(rawText) {
     .join('\n')
     .trim();
 
+  const catLineMatch = caption.match(/^Kategori\s*:\s*(.+)$/im);
+  const detectedCategory = catLineMatch ? catLineMatch[1].trim() : '';
+
   const unclear =
     hooks.length === 0 &&
     /produk tidak jelas/i.test(cleanedRaw);
@@ -331,6 +378,7 @@ export function parseFrameAiResponse(rawText) {
   return {
     observation,
     hooks,
+    hookText2,
     studio: {
       backgroundLabel,
       bgPreset,
@@ -339,8 +387,174 @@ export function parseFrameAiResponse(rawText) {
       hookFont,
     },
     caption,
+    detectedCategory,
     unclear,
   };
+}
+
+export function normalizeBioCategory(rawCat, allowedCategories = DEFAULT_LINK_IN_BIO_CATEGORIES) {
+  const clean = String(rawCat || '').trim();
+  if (!clean) return '';
+  const list = Array.isArray(allowedCategories) && allowedCategories.length
+    ? allowedCategories
+    : DEFAULT_LINK_IN_BIO_CATEGORIES;
+  const lower = clean.toLowerCase();
+  const exact = list.find(c => c.toLowerCase() === lower);
+  if (exact) return exact;
+  // Cocokkan variasi umum (mis. "Tunik" -> "Tunic", "Mukena" -> "Mukenah", "Sepatu" -> "Flatshoes")
+  const aliasMap = {
+    tunik: 'Tunic',
+    mukena: 'Mukenah',
+    'flat shoes': 'Flatshoes',
+    sepatu: 'Flatshoes',
+    bag: 'Tas',
+    'sling bag': 'Tas',
+    wallet: 'Dompet',
+    perfume: 'Parfum',
+    fragrance: 'Parfum',
+    oneset: 'One Set',
+    'one-set': 'One Set',
+    setelan: 'One Set',
+    kemeja: 'Atasan',
+    shirt: 'Atasan',
+    cardigan: 'Outer',
+    vest: 'Outer',
+    pashmina: 'Hijab',
+    jilbab: 'Hijab',
+    kerudung: 'Hijab',
+    skirt: 'Rok',
+    accessories: 'Aksesoris',
+    aksesoris: 'Aksesoris',
+  };
+  const aliased = aliasMap[lower];
+  if (aliased) {
+    const foundAlias = list.find(c => c.toLowerCase() === aliased.toLowerCase());
+    if (foundAlias) return foundAlias;
+  }
+  const partial = list.find(c => lower.includes(c.toLowerCase()) || c.toLowerCase().includes(lower));
+  return partial || '';
+}
+
+export function inferBioCategoryFromProduct(productName = '', allowedCategories = DEFAULT_LINK_IN_BIO_CATEGORIES) {
+  const low = String(productName || '').toLowerCase();
+  if (!low) return '';
+  const rules = [
+    [/\b(abaya|gamis)\b/, 'Abaya'],
+    [/\b(hijab|pashmina|shawl|jilbab|khimar|bergo|kerudung)\b/, 'Hijab'],
+    [/\b(mukenah?)\b/, 'Mukenah'],
+    [/\b(one\s*set|oneset|setelan)\b/, 'One Set'],
+    [/\b(blouse|blus)\b/, 'Blouse'],
+    [/\b(tunik|tunic)\b/, 'Tunic'],
+    [/\b(outer|cardigan|cardi|blazer|vest|jaket|sweater|knit)\b/, 'Outer'],
+    [/\b(rok|skirt)\b/, 'Rok'],
+    [/\b(flatshoes|flat\s*shoes|ballerina|sandal|sepatu|heels|loafers)\b/, 'Flatshoes'],
+    [/\b(dompet|wallet|card\s*holder)\b/, 'Dompet'],
+    [/\b(tas|bag|sling|tote|pouch|ransel)\b/, 'Tas'],
+    [/\b(parfum|edp|edt|perfume|mist)\b/, 'Parfum'],
+    [/\b(gantungan|keychain|bros|kalung|gelang|cincin|anting|jepit|aksesoris|kacamata|jam\s*tangan|tumbler|tumblr|botol)\b/, 'Aksesoris'],
+    [/\b(anak|kids|bayi)\b/, 'Fashion Anak'],
+    [/\b(shirt|kemeja|kaos|tee|top|atasan)\b/, 'Atasan'],
+  ];
+  for (const [re, target] of rules) {
+    if (re.test(low)) {
+      const matched = normalizeBioCategory(target, allowedCategories);
+      if (matched) return matched;
+    }
+  }
+  return '';
+}
+
+export function applyBioCategoryToCaption(caption, resolvedCategory) {
+  const cleanCaption = String(caption || '').trim();
+  const cleanCat = String(resolvedCategory || '').trim();
+  if (!cleanCaption || !cleanCat) return cleanCaption;
+  if (/^Kategori\s*:/im.test(cleanCaption)) {
+    return cleanCaption.replace(/^Kategori\s*:.*$/im, `Kategori: ${cleanCat}`);
+  }
+  return cleanCaption;
+}
+
+const GENERIC_PRODUCT_TYPE_WORDS = new Set([
+  'abaya', 'gamis', 'blouse', 'blus', 'hijab', 'pashmina', 'shawl', 'jilbab', 'kerudung',
+  'mukenah', 'mukena', 'oneset', 'setelan', 'tunik', 'tunic', 'outer', 'cardigan', 'blazer',
+  'sweater', 'knit', 'rajut', 'rok', 'skirt', 'atasan', 'kemeja', 'shirt', 'top', 'dress',
+  'celana', 'kulot', 'jeans', 'pants', 'flatshoes', 'shoes', 'sandal', 'sepatu', 'ballerina',
+  'tas', 'bag', 'sling', 'slingbag', 'tote', 'totebag', 'dompet', 'wallet', 'puffer',
+  'parfum', 'perfume', 'aksesoris', 'gantungan', 'kunci', 'keychain', 'tumbler', 'tumblr',
+  'botol', 'minum', 'wanita', 'muslim', 'muslimah', 'anak', 'fashion', 'outfit', 'ootd',
+  'korean', 'style', 'basic', 'striped', 'stripe', 'polka', 'serut', 'lipat', 'printed',
+  'embroidery', 'bordir', 'katun', 'satin', 'viscose', 'crinkle', 'inner', 'aesthetic',
+]);
+
+const GENERAL_HASHTAG_POOLS = [
+  { re: /abaya|mukenah|fashion muslim|hijab|tunic/i, tags: ['#fashionmuslim', '#hijabfashion', '#outfitmuslimah', '#inspooutfit', '#ootd', '#fashionwanita', '#hijabstyle'] },
+  { re: /blouse|atasan|rok|outer|one set|fashion wanita/i, tags: ['#fashionwanita', '#outfitwanita', '#inspooutfit', '#fashioninspo', '#ootd', '#ootdindonesia', '#styleharian'] },
+  { re: /tas|dompet/i, tags: ['#taswanita', '#fashionwanita', '#racunshopee', '#fashionfinds', '#ootd', '#inspooutfit', '#aksesorisfashion'] },
+  { re: /flatshoes|sepatu/i, tags: ['#sepatuwanita', '#flatshoes', '#fashionwanita', '#inspooutfit', '#ootd', '#racunshopee', '#ootdindonesia'] },
+  { re: /parfum/i, tags: ['#parfumwanita', '#rekomendasiparfum', '#beautyfinds', '#racunshopee', '#dailyessentials', '#wangi'] },
+  { re: /aksesoris/i, tags: ['#aksesorislucu', '#racunshopee', '#dailyfinds', '#barangunik', '#rekomendasiproduk', '#inspoharian'] },
+  { re: /anak/i, tags: ['#fashionanak', '#outfitanak', '#bajuanak', '#racunshopee', '#ootdanak'] },
+];
+
+/**
+ * Pastikan baris hashtag di caption hanya memakai 5 hashtag general (tidak menautkan nama produk/merek spesifik).
+ */
+export function sanitizeCaptionGeneralHashtags(caption, productName = '', category = '') {
+  const cleanCaption = String(caption || '').trim();
+  if (!cleanCaption) return cleanCaption;
+
+  // Ekstrak kata spesifik nama/merek produk (bukan kata benda kategori umum)
+  const nameTokens = String(productName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .map(w => w.trim())
+    .filter(w => w.length >= 4 && !GENERIC_PRODUCT_TYPE_WORDS.has(w));
+  const compactProductName = String(productName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  const lines = cleanCaption.split('\n');
+  let hashLineIdx = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/#[a-z0-9_]+/i.test(lines[i])) {
+      hashLineIdx = i;
+      break;
+    }
+  }
+  if (hashLineIdx < 0) return cleanCaption;
+
+  const rawTags = lines[hashLineIdx].match(/#[a-z0-9_]+/gi) || [];
+  const kept = [];
+  const seen = new Set();
+
+  for (const tag of rawTags) {
+    const body = tag.slice(1).toLowerCase();
+    const containsBrandToken = nameTokens.some(tok => body.includes(tok));
+    const matchesFullProduct = compactProductName.length >= 5 && body.includes(compactProductName);
+    if (containsBrandToken || matchesFullProduct) continue;
+    if (!seen.has(body)) {
+      seen.add(body);
+      kept.push(`#${body}`);
+    }
+    if (kept.length >= 5) break;
+  }
+
+  // Lengkapi hingga tepat 5 hashtag general sesuai kategori jika ada yang tersaring
+  const poolMatch = GENERAL_HASHTAG_POOLS.find(p => p.re.test(`${category} ${productName}`));
+  const fallbackPool = poolMatch
+    ? poolMatch.tags
+    : ['#fashionwanita', '#inspooutfit', '#racunshopee', '#fashioninspo', '#ootd'];
+
+  for (const ft of fallbackPool) {
+    if (kept.length >= 5) break;
+    const body = ft.slice(1).toLowerCase();
+    if (!seen.has(body)) {
+      seen.add(body);
+      kept.push(ft);
+    }
+  }
+
+  lines[hashLineIdx] = kept.slice(0, 5).join(' ');
+  return lines.join('\n').trim();
 }
 
 export function applyVideoNoToCaption(caption, videoNo) {
