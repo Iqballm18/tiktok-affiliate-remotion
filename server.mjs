@@ -627,6 +627,36 @@ function resolveDriveFolderUrlForVideo(cfg, relPath, isFrameStudioHint = false) 
   return cfg?.gdriveFolderUrl || 'https://drive.google.com/drive/my-drive';
 }
 
+const SHOPEE_CAPTION_DELIMITER = '---SHOPEE_CAPTION---';
+
+function parseDualCaptions(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return { igCaption: '', shopeeCaption: '' };
+  const idx = text.indexOf(SHOPEE_CAPTION_DELIMITER);
+  if (idx === -1) return { igCaption: text, shopeeCaption: '' };
+  return {
+    igCaption: text.slice(0, idx).trim(),
+    shopeeCaption: text.slice(idx + SHOPEE_CAPTION_DELIMITER.length).trim(),
+  };
+}
+
+function serializeDualCaptions(igCaption, shopeeCaption) {
+  const ig = String(igCaption || '').trim();
+  const sp = String(shopeeCaption || '').trim();
+  if (!sp) return ig;
+  if (!ig) return `${SHOPEE_CAPTION_DELIMITER}\n${sp}`;
+  return `${ig}\n\n${SHOPEE_CAPTION_DELIMITER}\n${sp}`;
+}
+
+function mergeDualCaptions(incomingRaw, existingRaw) {
+  const inc = parseDualCaptions(incomingRaw);
+  const ext = parseDualCaptions(existingRaw);
+  return serializeDualCaptions(
+    inc.igCaption || ext.igCaption,
+    inc.shopeeCaption || ext.shopeeCaption
+  );
+}
+
 function buildAffiliateVideoRecordInput(targetFilename, uploadMeta = {}) {
   const cfg = loadConfig();
   let relPath = normalizeOutRelPath(targetFilename) || String(targetFilename || '').trim();
@@ -720,7 +750,10 @@ function buildAffiliateVideoRecordInput(targetFilename, uploadMeta = {}) {
     studio_product_id: matchedProd?.id || '',
     studio_video_filename: relPath,
     studio_cover_filename: (uploadMeta.coverUrl || hasLocalCover) ? candidateCoverRel : '',
-    caption_notes: variantObj?.tiktokCaption || variantObj?.shopeeCaption || variantObj?.voiceOverScript || variantObj?.hookText || '',
+    caption_notes: serializeDualCaptions(
+      variantObj?.tiktokCaption || variantObj?.voiceOverScript || variantObj?.hookText || '',
+      variantObj?.shopeeCaption || ''
+    ),
     affiliate_url: Array.from(
       new Set(
         [
@@ -994,10 +1027,12 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
   }
 
   function applySpillNumbersToCaption(caption, spillIdRaw) {
-    const clean = String(caption || '').trim();
+    const { igCaption, shopeeCaption } = parseDualCaptions(caption);
     const formatted = parseSpillIdList(spillIdRaw).join(' & ');
-    if (!clean || !formatted) return clean;
-    return clean.replace(/\[(NO|NOMOR)\]/gi, formatted);
+    const updatedIg = (igCaption && formatted)
+      ? igCaption.replace(/\[(NO|NOMOR)\]/gi, formatted)
+      : igCaption;
+    return serializeDualCaptions(updatedIg, shopeeCaption);
   }
 
   async function syncSpillDirect(record, currentSpillId = '') {
@@ -1020,7 +1055,8 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
     const cleanTitle1 = String(record.product_name || record.title || 'Produk')
       .replace(/\s+v\d+$/i, '')
       .trim();
-    const shortNote = Array.from(String(record.caption_notes || '').replace(/\s+/g, ' ').trim())
+    const parsedCapForBio = parseDualCaptions(record.caption_notes || '');
+    const shortNote = Array.from(String(parsedCapForBio.igCaption || parsedCapForBio.shopeeCaption || '').replace(/\s+/g, ' ').trim())
       .slice(0, 140)
       .join('')
       .trim();
@@ -1144,7 +1180,7 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
           product_price: incoming.product_price || existing.product_price || '',
           gdrive_thumbnail_url: incoming.gdrive_thumbnail_url || existing.gdrive_thumbnail_url || '',
           caption_notes: applySpillNumbersToCaption(
-            existing.caption_notes || incoming.caption_notes || '',
+            mergeDualCaptions(incoming.caption_notes, existing.caption_notes),
             incoming.spill_id || existing.spill_id || ''
           ),
         },
@@ -1165,7 +1201,7 @@ async function upsertVideosToAffiliateSupabase(entries, logFn = appendLog) {
         studio_video_filename: incoming.studio_video_filename || existing.studio_video_filename || '',
         studio_cover_filename: incoming.studio_cover_filename || existing.studio_cover_filename || '',
         caption_notes: applySpillNumbersToCaption(
-          existing.caption_notes || incoming.caption_notes || '',
+          mergeDualCaptions(incoming.caption_notes, existing.caption_notes),
           syncedSpillId || existing.spill_id || ''
         ),
         affiliate_url: mergedAffiliateUrl,
