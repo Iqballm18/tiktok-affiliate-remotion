@@ -636,6 +636,7 @@ export function createDefaultFrameProject(overrides = {}) {
         bgmTrack: '',
         bgmVolume: 0.25,
         tiktokCaption: '',
+        shopeeCaption: '',
       },
     },
     ...overrides,
@@ -671,7 +672,7 @@ export function listFrameProjects() {
         hasVideo: Boolean(String(videoSource || '').trim()),
         hasHook: Boolean(String(v1.hookText || '').trim()),
         hasCategory: Boolean(String(data.productCategory || '').trim()),
-        hasCaption: Boolean(String(v1.tiktokCaption || '').trim()),
+        hasCaption: Boolean(String(v1.tiktokCaption || v1.shopeeCaption || '').trim()),
         hasImageUrl: Boolean(String(data.productImageUrl || '').trim()),
         variantKeys: Object.keys(data.variants || { v1: {}, v2: {} }),
         createdAtMs: resolveCreatedMs(data, stat),
@@ -888,6 +889,7 @@ export function resolveFrameVariantProps(project, variantKey = 'v1', options = {
   // Hapus properti metadata non-schema sebelum masuk ke Remotion
   delete props.title;
   delete props.tiktokCaption;
+  delete props.shopeeCaption;
 
   const fps = options.fps ? parseInt(options.fps, 10) : (config.defaultFps || 60);
   props.fps = fps;

@@ -11091,7 +11091,7 @@
       ($('inputFrameSecondaryUrl')?.value || '').trim() ||
       ($('inputFrameSecondaryUrl2')?.value || '').trim()
     );
-    const hasCap = Boolean(($('inputFrameCaption')?.value || '').trim());
+    const hasCap = Boolean(($('inputFrameCaption')?.value || $('inputFrameShopeeCaption')?.value || '').trim());
     dot.classList.toggle('is-ready', hasLink || hasCap);
     dot.title = hasLink && hasCap
       ? 'Link affiliate & caption sudah terisi'
@@ -11100,6 +11100,36 @@
         : hasCap
           ? 'Caption sudah terisi'
           : 'Belum ada link atau caption';
+  }
+
+  function updateShopeeCaptionCounterEl(inputEl, counterEl, trimBtnEl = null) {
+    if (!inputEl || !counterEl) return;
+    const len = (inputEl.value || '').length;
+    counterEl.textContent = `${len} / 150`;
+    counterEl.classList.toggle('is-over', len > 150);
+    counterEl.classList.toggle('is-ok', len > 0 && len <= 150);
+    if (trimBtnEl) {
+      trimBtnEl.style.display = len > 150 ? 'inline-flex' : 'none';
+    }
+  }
+
+  function updateFrameShopeeCaptionCounter() {
+    updateShopeeCaptionCounterEl($('inputFrameShopeeCaption'), $('frameShopeeCapCount'), $('btnTrimFrameShopeeCaption'));
+  }
+
+  function trimShopeeCaptionTo150(rawText) {
+    const clean = String(rawText || '').replace(/\s*[—–]\s*/g, ', ').replace(/\s*--\s*/g, ', ').trim();
+    if (clean.length <= 150) return clean;
+    const tags = clean.match(/#[a-z0-9_]+/gi) || [];
+    const body = clean.replace(/#[a-z0-9_]+/gi, ' ').replace(/\s+/g, ' ').trim();
+    const shortTags = tags.slice(0, 2).join(' ');
+    const budget = Math.max(20, 150 - (shortTags ? shortTags.length + 1 : 0));
+    let cut = body.slice(0, budget).trim();
+    const lastSp = cut.lastIndexOf(' ');
+    if (lastSp >= Math.floor(budget * 0.55)) cut = cut.slice(0, lastSp);
+    cut = cut.replace(/[,;:\-–—]+$/g, '').trim();
+    const composed = shortTags ? `${cut}\n${shortTags}` : cut;
+    return composed.length <= 150 ? composed : composed.slice(0, 150).trim();
   }
 
   function updateFrameVideoDurationBadge(videoRel) {
@@ -11383,6 +11413,8 @@
         syncSelectUi($('selectFrameBgmTrack'));
       }
       if ($('inputFrameCaption')) $('inputFrameCaption').value = v.tiktokCaption || '';
+      if ($('inputFrameShopeeCaption')) $('inputFrameShopeeCaption').value = v.shopeeCaption || '';
+      updateFrameShopeeCaptionCounter();
 
       syncFramePublishDot();
       renderFrameLiveStage();
@@ -11489,6 +11521,7 @@
       : (v.videoVolume ?? 1);
     v.bgmTrack = $('selectFrameBgmTrack')?.value ?? (v.bgmTrack || '');
     v.tiktokCaption = $('inputFrameCaption') ? $('inputFrameCaption').value : (v.tiktokCaption || '');
+    v.shopeeCaption = $('inputFrameShopeeCaption') ? $('inputFrameShopeeCaption').value : (v.shopeeCaption || '');
   }
 
   async function persistVideoForBackgroundFrameProject(projectId, { filename, durationSec, isEnhance = false } = {}) {
@@ -12284,6 +12317,7 @@
             videoVolume: 1,
             bgmTrack: '',
             tiktokCaption: '',
+          shopeeCaption: '',
           },
           v2: {
             title: 'Variasi 2',
@@ -12313,6 +12347,7 @@
             videoVolume: 1,
             bgmTrack: '',
             tiktokCaption: '',
+          shopeeCaption: '',
           },
         },
       };
@@ -12929,9 +12964,26 @@
         $('inputFrameCaption').value = captionVal;
       }
       syncFormToFrameVariant();
+      syncFramePublishDot();
       triggerFrameAutoSave();
       if (!silent) {
-        showToast({ type: 'success', title: 'Caption Diterapkan', message: 'Caption masuk ke tab Link & Caption.' });
+        showToast({ type: 'success', title: 'Caption IG/TikTok Diterapkan', message: 'Caption masuk ke tab Link & Caption.' });
+      }
+    }
+
+    function applyFrameAiShopeeCaption(silent = false) {
+      const rawShopee = ($('frameAiShopeeCaptionPreview')?.value || '').trim();
+      if (!rawShopee) return;
+      const finalShopee = rawShopee.length > 150 ? trimShopeeCaptionTo150(rawShopee) : rawShopee;
+      if ($('inputFrameShopeeCaption')) {
+        $('inputFrameShopeeCaption').value = finalShopee;
+      }
+      updateFrameShopeeCaptionCounter();
+      syncFormToFrameVariant();
+      syncFramePublishDot();
+      triggerFrameAutoSave();
+      if (!silent) {
+        showToast({ type: 'success', title: 'Caption Shopee Diterapkan', message: `Caption Shopee Video (${finalShopee.length}/150 huruf) sudah masuk.` });
       }
     }
 
@@ -13003,6 +13055,10 @@
 
       if ($('frameAiCaptionPreview')) {
         $('frameAiCaptionPreview').value = parsed.caption || '';
+      }
+      if ($('frameAiShopeeCaptionPreview')) {
+        $('frameAiShopeeCaptionPreview').value = parsed.shopeeCaption || '';
+        updateShopeeCaptionCounterEl($('frameAiShopeeCaptionPreview'), $('frameAiShopeeCapCount'));
       }
       if ($('frameAiRawPreview')) {
         $('frameAiRawPreview').textContent = rawText || '';
@@ -13147,10 +13203,11 @@
         setFrameAiStatus('', '');
         renderFrameAiResult(data);
 
-        // Sekali generate langsung isi Hook 1, Hook Tahap 2, Kategori (sesuai web Link-in-Bio), dan Caption ke proyek Video Bingkai
+        // Sekali generate langsung isi Hook 1, Hook Tahap 2, Kategori (sesuai web Link-in-Bio), Caption IG/TikTok, & Caption Shopee
         const firstHook = data.parsed?.hooks?.[0]?.text || '';
         const genHook2 = (data.parsed?.hookText2 || '').trim();
         const genCaption = (data.parsed?.caption || '').trim();
+        const genShopeeCaption = (data.parsed?.shopeeCaption || '').trim();
         let autoFilled = [];
         if (resolvedCat && $('inputFrameCategory')) {
           const curCat = $('inputFrameCategory').value.trim();
@@ -13170,7 +13227,11 @@
         }
         if (genCaption) {
           applyFrameAiCaption(true);
-          autoFilled.push('Caption');
+          autoFilled.push('Caption IG');
+        }
+        if (genShopeeCaption) {
+          applyFrameAiShopeeCaption(true);
+          autoFilled.push('Caption Shopee');
         }
 
         if (btn) btn.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-sparkles"></use></svg><span>Generate Ulang</span>';
@@ -13285,6 +13346,10 @@
       }
     });
     $('btnFrameAiApplyCaption')?.addEventListener('click', () => applyFrameAiCaption(false));
+    $('btnFrameAiApplyShopeeCaption')?.addEventListener('click', () => applyFrameAiShopeeCaption(false));
+    $('frameAiShopeeCaptionPreview')?.addEventListener('input', () => {
+      updateShopeeCaptionCounterEl($('frameAiShopeeCaptionPreview'), $('frameAiShopeeCapCount'));
+    });
     $('btnFrameAiApplyAll')?.addEventListener('click', () => {
       const parsed = latestFrameAiResult?.parsed;
       if (!parsed) return;
@@ -13293,11 +13358,12 @@
       if (parsed.hookText2) applyFrameAiHook2(parsed.hookText2, true);
       if (parsed.studio) applyFrameAiStudio(parsed.studio, true);
       applyFrameAiCaption(true);
+      applyFrameAiShopeeCaption(true);
       closeFrameAiModal();
       showToast({
         type: 'success',
         title: 'Semua Diterapkan',
-        message: 'Hook, Hook Tahap 2, gaya studio, dan caption sudah masuk ke proyek Video Bingkai.',
+        message: 'Hook, Hook Tahap 2, gaya studio, dan kedua caption (IG/TikTok & Shopee) sudah masuk.',
       });
     });
 
@@ -13854,20 +13920,60 @@
         '',
         hashtags,
       ].join('\n');
+
+      const shopeeCapEl = $('inputFrameShopeeCaption');
+      if (shopeeCapEl) {
+        const shortTags = hashtags.split(/\s+/).slice(0, 3).join(' ');
+        const rawShopee = `${prodName}, nyaman dipakai harian dan gampang dipadukan. Cek keranjang ya 🛒\n${shortTags}`;
+        shopeeCapEl.value = trimShopeeCaptionTo150(rawShopee);
+        updateFrameShopeeCaptionCounter();
+      }
+
+      syncFormToFrameVariant();
+      syncFramePublishDot();
+      triggerFrameAutoSave();
+      showToast({ type: 'success', title: 'Template 2 Caption Diisi', message: `Caption IG/TikTok (No. ${spillNo}) & Shopee (<=150 huruf) otomatis terisi.` });
+    });
+
+    $('inputFrameShopeeCaption')?.addEventListener('input', () => {
+      updateFrameShopeeCaptionCounter();
+      syncFormToFrameVariant();
+      syncFramePublishDot();
+      triggerFrameAutoSave();
+    });
+
+    $('btnTrimFrameShopeeCaption')?.addEventListener('click', () => {
+      const elShopee = $('inputFrameShopeeCaption');
+      if (!elShopee) return;
+      elShopee.value = trimShopeeCaptionTo150(elShopee.value);
+      updateFrameShopeeCaptionCounter();
       syncFormToFrameVariant();
       triggerFrameAutoSave();
-      showToast({ type: 'success', title: 'Template Caption Diisi', message: `Kategori "${cat}" & No. ${spillNo} otomatis terisi sesuai web Bio.` });
+      showToast({ type: 'info', title: 'Caption Shopee Dirapikan', message: `Panjang sekarang ${elShopee.value.length} / 150 huruf.` });
     });
 
     $('btnCopyFrameCaption')?.addEventListener('click', async () => {
       const txt = $('inputFrameCaption')?.value.trim() || '';
       if (!txt) {
-        showToast({ type: 'info', title: 'Caption Kosong', message: 'Isi catatan caption terlebih dahulu.' });
+        showToast({ type: 'info', title: 'Caption Kosong', message: 'Isi caption Instagram / TikTok terlebih dahulu.' });
         return;
       }
       try {
         await navigator.clipboard.writeText(txt);
-        showToast({ type: 'success', title: 'Caption Tersalin', message: 'Siap ditempel saat upload TikTok / Instagram.' });
+        showToast({ type: 'success', title: 'Caption IG/TikTok Tersalin', message: 'Siap ditempel saat upload Instagram / TikTok.' });
+      } catch (_) { }
+    });
+
+    $('btnCopyFrameShopeeCaption')?.addEventListener('click', async () => {
+      const txt = $('inputFrameShopeeCaption')?.value.trim() || '';
+      if (!txt) {
+        showToast({ type: 'info', title: 'Caption Shopee Kosong', message: 'Isi caption Shopee Video terlebih dahulu.' });
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(txt);
+        const warnNote = txt.length > 150 ? ` (Perhatian: ${txt.length}/150 huruf)` : ` (${txt.length}/150 huruf)`;
+        showToast({ type: 'success', title: 'Caption Shopee Tersalin', message: `Siap ditempel di Shopee Video${warnNote}.` });
       } catch (_) { }
     });
 
@@ -13921,7 +14027,7 @@
 
       const missingPublish = [
         { ok: Boolean(($('inputFrameCategory')?.value || state.currentFrameProject.productCategory || '').trim()), label: 'Kategori', focusId: 'inputFrameCategory' },
-        { ok: Boolean(($('inputFrameCaption')?.value || fv1.tiktokCaption || '').trim()), label: 'Caption Posting', focusId: 'inputFrameCaption' },
+        { ok: Boolean(($('inputFrameCaption')?.value || $('inputFrameShopeeCaption')?.value || fv1.tiktokCaption || fv1.shopeeCaption || '').trim()), label: 'Caption Posting', focusId: 'inputFrameCaption' },
         { ok: Boolean(($('inputFrameImageUrl')?.value || state.currentFrameProject.productImageUrl || '').trim()), label: 'Link Foto Produk', focusId: 'inputFrameImageUrl' },
       ].filter(item => !item.ok);
 
@@ -14481,6 +14587,7 @@
                     videoVolume: 1,
                     bgmTrack: '',
                     tiktokCaption: '',
+          shopeeCaption: '',
                   },
                 },
               };
@@ -14534,6 +14641,7 @@
                   videoVolume: 1,
                   bgmTrack: '',
                   tiktokCaption: '',
+          shopeeCaption: '',
                 },
               },
             };

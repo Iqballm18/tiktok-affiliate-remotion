@@ -7526,6 +7526,54 @@ body[data-studio-submode="frame"] #btnOpenBatchModal {
   margin-left: auto;
 }
 
+.frame-caption-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.frame-caption-shopee {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.frame-caption-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.frame-caption-platform {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.frame-char-counter {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.frame-char-counter.is-ok {
+  color: var(--ok, #34d399);
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+.frame-char-counter.is-over {
+  color: #fda4af;
+  background: rgba(225, 29, 72, 0.16);
+  border-color: rgba(244, 63, 94, 0.45);
+}
+
 /* Toolbar Ukuran Huruf & Warna Cepat Hook */
 .frame-hook-toolbar {
   display: flex;

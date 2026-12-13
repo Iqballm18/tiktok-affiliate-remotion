@@ -1964,7 +1964,8 @@
                           <option value="">Pilih foto atau video latar...</option>
                         </select>
                         <input type="file" id="frameBgUploadInput"
-                          accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" style="display: none;">
+                          accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"
+                          style="display: none;">
                         <div class="frame-custom-bg-gallery" id="frameCustomBgGallery" role="listbox"
                           aria-label="Galeri foto dan video background sendiri">
                           <!-- Diisi otomatis oleh app.js dengan tombol + Upload & thumbnail foto/video -->
@@ -2301,22 +2302,46 @@
                         <label class="form-label frame-step-heading" for="inputFrameCaption">Caption Posting</label>
                         <div style="display: flex; gap: 5px; flex-wrap: wrap;">
                           <button type="button" class="btn small primary frame-chip-btn"
-                            id="btnFrameAiGenerateFromCaption" title="Generate Hook &amp; Caption otomatis via API AI">
+                            id="btnFrameAiGenerateFromCaption"
+                            title="Generate Hook, Caption IG/TikTok &amp; Caption Shopee (maks. 150 huruf) via API AI">
                             <svg class="ic" aria-hidden="true">
                               <use href="#i-sparkles"></use>
                             </svg>
                             <span>Generate AI</span>
                           </button>
                           <button type="button" class="btn small frame-chip-btn" id="btnGenerateFrameCaption"
-                            title="Isi otomatis template caption sesuai nama produk & kategori">Isi Template</button>
-                          <button type="button" class="btn small frame-chip-btn" id="btnCopyFrameCaption"
-                            title="Salin caption ke clipboard">Salin</button>
+                            title="Isi otomatis template caption IG/TikTok &amp; Shopee sesuai nama produk dan kategori">Isi
+                            Template</button>
                         </div>
                       </div>
-                      <textarea class="input" id="inputFrameCaption" rows="6"
-                        placeholder="Tempel caption dari Gemini atau klik 'Isi Template' (otomatis sinkron ke affiliate-list-video)..."></textarea>
-                      <span class="frame-tool-label">Nomor produk [NO] di caption akan terisi otomatis saat video
-                        diupload ke Drive.</span>
+
+                      <div class="frame-caption-subblock">
+                        <div class="frame-caption-subhead">
+                          <label class="frame-caption-platform" for="inputFrameCaption">Instagram / TikTok</label>
+                          <button type="button" class="btn small frame-chip-btn" id="btnCopyFrameCaption"
+                            title="Salin caption Instagram / TikTok ke clipboard">Salin IG/TikTok</button>
+                        </div>
+                        <textarea class="input" id="inputFrameCaption" rows="5"
+                          placeholder="Tempel caption Instagram/TikTok dari Gemini atau klik 'Isi Template' (otomatis sinkron ke affiliate-list-video)..."></textarea>
+                        <span class="frame-tool-label">Nomor produk [NO] di caption akan terisi otomatis saat video
+                          diupload ke Drive.</span>
+                      </div>
+
+                      <div class="frame-caption-subblock frame-caption-shopee">
+                        <div class="frame-caption-subhead">
+                          <label class="frame-caption-platform" for="inputFrameShopeeCaption">Shopee Video</label>
+                          <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                            <span class="frame-char-counter" id="frameShopeeCapCount" aria-live="polite">0 / 150</span>
+                            <button type="button" class="btn small frame-chip-btn" id="btnTrimFrameShopeeCaption"
+                              style="display: none;" title="Potong otomatis agar pas maksimal 150 huruf">Potong
+                              150</button>
+                            <button type="button" class="btn small frame-chip-btn" id="btnCopyFrameShopeeCaption"
+                              title="Salin caption Shopee Video ke clipboard">Salin Shopee</button>
+                          </div>
+                        </div>
+                        <textarea class="input" id="inputFrameShopeeCaption" rows="3"
+                          placeholder="Caption singkat khusus Shopee Video (maksimal 150 huruf termasuk spasi &amp; hashtag)..."></textarea>
+                      </div>
                     </div>
                   </div>
                   <!-- /#frameTabPublish -->
@@ -4148,11 +4173,14 @@
           <!-- Hook Tahap 2 (Paruh Kedua Video, opsional) -->
           <div class="frame-ai-studio-box" id="frameAiHook2Box" style="display: none;">
             <div style="min-width: 0; flex: 1;">
-              <div style="font-size: 11.5px; font-weight: 600; color: var(--text-main);">Hook Tahap 2 (Paruh Kedua Video)</div>
-              <div id="frameAiHook2Preview" class="frame-ai-hook-text" style="margin-top: 3px; white-space: pre-line;"></div>
+              <div style="font-size: 11.5px; font-weight: 600; color: var(--text-main);">Hook Tahap 2 (Paruh Kedua
+                Video)</div>
+              <div id="frameAiHook2Preview" class="frame-ai-hook-text" style="margin-top: 3px; white-space: pre-line;">
+              </div>
             </div>
             <div style="display: flex; gap: 6px; flex-shrink: 0;">
-              <button type="button" class="btn small" id="btnFrameAiClearHook2" title="Kosongkan Hook Tahap 2 jika hanya ingin 1 hook">Kosongkan</button>
+              <button type="button" class="btn small" id="btnFrameAiClearHook2"
+                title="Kosongkan Hook Tahap 2 jika hanya ingin 1 hook">Kosongkan</button>
               <button type="button" class="btn small primary" id="btnFrameAiApplyHook2">Pakai</button>
             </div>
           </div>
@@ -4169,14 +4197,28 @@
             <button type="button" class="btn small" id="btnFrameAiApplyStudio">Terapkan Gaya Tulisan</button>
           </div>
 
-          <!-- Caption Siap Posting -->
+          <!-- Caption Siap Posting (Instagram / TikTok) -->
           <div>
             <div class="frame-step-label-row" style="margin-bottom: 6px;">
-              <label class="form-label" for="frameAiCaptionPreview" style="margin: 0; font-size: 12px;">Caption Siap
-                Posting</label>
-              <button type="button" class="btn small" id="btnFrameAiApplyCaption">Pakai Caption</button>
+              <label class="form-label" for="frameAiCaptionPreview" style="margin: 0; font-size: 12px;">Caption
+                Instagram / TikTok</label>
+              <button type="button" class="btn small" id="btnFrameAiApplyCaption">Pakai IG/TikTok</button>
             </div>
-            <textarea class="input" id="frameAiCaptionPreview" rows="6"
+            <textarea class="input" id="frameAiCaptionPreview" rows="5"
+              style="font-size: 12px; line-height: 1.5; resize: vertical;"></textarea>
+          </div>
+
+          <!-- Caption Shopee Video (Maks. 150 Huruf) -->
+          <div>
+            <div class="frame-step-label-row" style="margin-bottom: 6px;">
+              <label class="form-label" for="frameAiShopeeCaptionPreview" style="margin: 0; font-size: 12px;">Caption
+                Shopee Video (Maks. 150 Huruf)</label>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <span class="frame-char-counter" id="frameAiShopeeCapCount" aria-live="polite">0 / 150</span>
+                <button type="button" class="btn small" id="btnFrameAiApplyShopeeCaption">Pakai Shopee</button>
+              </div>
+            </div>
+            <textarea class="input" id="frameAiShopeeCaptionPreview" rows="3"
               style="font-size: 12px; line-height: 1.5; resize: vertical;"></textarea>
           </div>
 

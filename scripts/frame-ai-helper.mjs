@@ -154,7 +154,7 @@ export function buildFrameTextOnlyPrompt({
         fullPrompt = fullPrompt
           .replace(
             /TUGAS:\r?\n[^\r\n]+/,
-            'TUGAS:\nBerdasarkan Nama produk dan Kategori yang saya berikan di bagian bawah (tanpa lampiran gambar/video), tulis 5 pilihan HOOK 2 BARIS untuk ruang latar atas video bingkai 9:16, 1 HOOK TAHAP 2 untuk paruh kedua video, lalu rekomendasi tampilan studio dan caption siap posting.'
+            'TUGAS:\nBerdasarkan Nama produk dan Kategori yang saya berikan di bagian bawah (tanpa lampiran gambar/video), tulis 5 pilihan HOOK 2 BARIS untuk ruang latar atas video bingkai 9:16, 1 HOOK TAHAP 2 untuk paruh kedua video, rekomendasi tampilan studio, lalu 2 CAPTION siap posting: Caption Instagram/TikTok lengkap dan Caption Shopee Video (maksimal 150 huruf).'
           )
           .replace(
             /LANGKAH ANALISIS \(JANGAN DILEWATI\):[\s\S]*?(?=\r?\nTUJUAN HOOK:)/,
@@ -359,12 +359,26 @@ export function parseFrameAiResponse(rawText) {
   const bgPreset = BG_NAME_TO_PRESET.get(normalizeLookupKey(backgroundLabel)) || '';
   const hookFont = STYLE_NAME_TO_ID.get(normalizeLookupKey(hookFontLabel)) || '';
 
-  // Parse CAPTION
-  const captionRaw = sections.get('CAPTION') || '';
+  // Parse CAPTION (Instagram / TikTok)
+  const captionRaw = sections.get('CAPTION') || sections.get('CAPTION INSTAGRAM') || '';
   const captionExtracted = extractCodeBlockOrPlain(captionRaw).content;
   const caption = captionExtracted
     .split('\n')
     .map(line => line.replace(/\s*[—–]\s*/g, ', ').replace(/\s*--\s*/g, ', ').trimEnd())
+    .join('\n')
+    .trim();
+
+  // Parse CAPTION SHOPEE (Shopee Video, maks. 150 huruf)
+  const shopeeRaw =
+    sections.get('CAPTION SHOPEE') ||
+    sections.get('CAPTION SHOPEE VIDEO') ||
+    sections.get('SHOPEE CAPTION') ||
+    '';
+  const shopeeExtracted = extractCodeBlockOrPlain(shopeeRaw).content;
+  const shopeeCaption = shopeeExtracted
+    .split('\n')
+    .map(line => line.replace(/\s*[—–]\s*/g, ', ').replace(/\s*--\s*/g, ', ').trim())
+    .filter(Boolean)
     .join('\n')
     .trim();
 
@@ -387,6 +401,7 @@ export function parseFrameAiResponse(rawText) {
       hookFont,
     },
     caption,
+    shopeeCaption,
     detectedCategory,
     unclear,
   };
@@ -564,6 +579,129 @@ export function applyVideoNoToCaption(caption, videoNo) {
   return cleanCaption
     .replace(/\[(NO|NOMOR)\]/gi, cleanNo)
     .replace(new RegExp(`\\[${cleanNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`, 'g'), cleanNo);
+}
+
+const SHOPEE_SHORT_HASHTAG_POOLS = [
+  { re: /abaya|mukenah|fashion muslim|hijab|tunic/i, tags: ['#hijab', '#fashionmuslim', '#ootd'] },
+  { re: /blouse|atasan|rok|outer|one set|fashion wanita/i, tags: ['#ootd', '#fashionwanita', '#inspooutfit'] },
+  { re: /tas|dompet/i, tags: ['#taswanita', '#racunshopee', '#ootd'] },
+  { re: /flatshoes|sepatu/i, tags: ['#flatshoes', '#sepatuwanita', '#ootd'] },
+  { re: /parfum/i, tags: ['#parfumwanita', '#racunshopee', '#wangi'] },
+  { re: /aksesoris/i, tags: ['#aksesoris', '#racunshopee', '#dailyfinds'] },
+  { re: /anak/i, tags: ['#fashionanak', '#bajuanak', '#ootd'] },
+];
+
+function trimTextAtWordBoundary(text, maxLen) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  if (maxLen <= 1) return s.slice(0, Math.max(0, maxLen));
+  const sliced = s.slice(0, maxLen).trim();
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxLen * 0.55) ? sliced.slice(0, lastSpace) : sliced;
+  return cut.replace(/[,;:\-–—]+$/g, '').trim();
+}
+
+/**
+ * Pastikan Caption Shopee Video bersih, tanpa boiler-plate link bio, memakai 2-3 hashtag general singkat,
+ * dan WAJIB maksimal 150 karakter total (UTF-16 length).
+ */
+export function enforceShopeeCaptionLimit(rawShopeeCaption, {
+  fallbackCaption = '',
+  productName = '',
+  category = '',
+  maxLen = 150,
+} = {}) {
+  const nameTokens = String(productName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .map(w => w.trim())
+    .filter(w => w.length >= 4 && !GENERIC_PRODUCT_TYPE_WORDS.has(w));
+  const compactProductName = String(productName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  const poolMatch = SHOPEE_SHORT_HASHTAG_POOLS.find(p => p.re.test(`${category} ${productName}`));
+  const defaultTags = poolMatch ? poolMatch.tags : ['#fashionwanita', '#racunshopee', '#ootd'];
+
+  let source = String(rawShopeeCaption || '').trim();
+  if (!source && fallbackCaption) {
+    // Fallback cerdas dari kalimat utama caption IG/TikTok jika model lupa menulis blok CAPTION SHOPEE
+    const igLines = String(fallbackCaption)
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(l => l && !/^(Kategori\s*:|\(Sumber\s*:|Follow\s+untuk|#)/i.test(l));
+    source = (igLines[1] || igLines[0] || '')
+      .replace(/Link\s+(?:ada\s+)?di\s+bio(?:[^.!?\n]|No\.)*[.!?]?\s*🛒?/gi, '')
+      .trim();
+  }
+  if (!source && productName) {
+    source = `${String(productName).trim()}, nyaman dipakai harian dan gampang dipadukan. Cek keranjang ya 🛒`;
+  }
+
+  // Bersihkan em dash & baris boiler-plate khusus IG
+  const cleanLines = source
+    .split(/\r?\n/)
+    .map(l => l.replace(/\s*[—–]\s*/g, ', ').replace(/\s*--\s*/g, ', ').trim())
+    .filter(l => l && !/^(Kategori\s*:|\(Sumber\s*:|Follow\s+untuk)/i.test(l));
+
+  const joined = cleanLines.join(' ');
+  const foundTags = joined.match(/#[a-z0-9_]+/gi) || [];
+  let body = joined
+    .replace(/#[a-z0-9_]+/gi, ' ')
+    .replace(/Link\s+(?:ada\s+)?di\s+bio(?:[^.!?\n]|No\.)*[.!?]?\s*🛒?/gi, '')
+    .replace(/\bNo\.\s*(?:\[\s*NO\s*\]|\d{1,4})\b/gi, '')
+    .replace(/\.{2,}/g, '.')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([.,!?])/g, '$1')
+    .trim();
+
+  // Saring hashtag agar general (tanpa nama produk/merek), maksimal 3 tag singkat
+  const tags = [];
+  const seen = new Set();
+  for (const t of foundTags) {
+    const low = t.slice(1).toLowerCase();
+    const hasBrand = nameTokens.some(tok => low.includes(tok));
+    const hasFull = compactProductName.length >= 5 && low.includes(compactProductName);
+    if (hasBrand || hasFull || low.length > 18) continue;
+    if (!seen.has(low)) {
+      seen.add(low);
+      tags.push(`#${low}`);
+    }
+    if (tags.length >= 3) break;
+  }
+  for (const dt of defaultTags) {
+    if (tags.length >= 3) break;
+    const low = dt.slice(1).toLowerCase();
+    if (!seen.has(low)) {
+      seen.add(low);
+      tags.push(dt);
+    }
+  }
+
+  // Coba gabungkan body + 3 tag, lalu 2 tag, lalu potong body di batas kata hingga PASTI <= maxLen
+  const tryCompose = (b, tagList) => {
+    const tStr = tagList.join(' ').trim();
+    if (!b) return tStr.slice(0, maxLen);
+    if (!tStr) return b;
+    return `${b}\n${tStr}`;
+  };
+
+  let chosenTags = tags.slice(0, 3);
+  let out = tryCompose(body, chosenTags);
+  if (out.length <= maxLen) return out;
+
+  // Coba 2 hashtag dulu sebelum memotong kalimat
+  chosenTags = tags.slice(0, 2);
+  out = tryCompose(body, chosenTags);
+  if (out.length <= maxLen) return out;
+
+  // Potong body secara rapi di batas kata agar muat bersama 2 hashtag
+  const tagLine = chosenTags.join(' ');
+  const budgetForBody = Math.max(20, maxLen - (tagLine ? tagLine.length + 1 : 0));
+  const trimmedBody = trimTextAtWordBoundary(body, budgetForBody);
+  out = tryCompose(trimmedBody, chosenTags);
+  if (out.length <= maxLen) return out;
+
+  return trimTextAtWordBoundary(out, maxLen);
 }
 
 function extractAssistantText(payload) {

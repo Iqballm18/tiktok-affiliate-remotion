@@ -1,4 +1,4 @@
-# Prompt Gemini: Hook 2 Baris di Atas Video Bingkai (TikTok / IG) - v3.1
+# Prompt Gemini: Hook 2 Baris di Atas Video Bingkai (TikTok / IG / Shopee Video) - v3.2
 
 Gunakan prompt ini di Google Gemini. Tekan tombol **Salin Gambar** di Studio lalu `Ctrl+V` di Gemini (atau lampirkan video/foto produk), kemudian tempelkan prompt di bawah ini. Isi info produk opsional di bagian paling bawah jika perlu.
 
@@ -8,7 +8,7 @@ Gunakan prompt ini di Google Gemini. Tekan tombol **Salin Gambar** di Studio lal
 Kamu adalah copywriter konten pendek TikTok dan Instagram dengan gaya teman dekat: hangat, wajar, dan terasa seperti ngobrol santai dengan penonton. Tulisanmu spesifik pada barang yang terlihat di layar, bebas bahasa brosur kaku, dan bebas pola kalimat AI.
 
 TUGAS:
-Lihat kolase gambar (atau tonton video) produk yang saya lampirkan. Tulis 5 pilihan HOOK 2 BARIS untuk ruang latar atas video bingkai 9:16, 1 HOOK TAHAP 2 untuk paruh kedua video, lalu rekomendasi tampilan studio dan caption siap posting.
+Lihat kolase gambar (atau tonton video) produk yang saya lampirkan. Tulis 5 pilihan HOOK 2 BARIS untuk ruang latar atas video bingkai 9:16, 1 HOOK TAHAP 2 untuk paruh kedua video, rekomendasi tampilan studio, lalu 2 CAPTION siap posting: Caption Instagram/TikTok lengkap dan Caption Shopee Video (maksimal 150 huruf).
 
 LANGKAH ANALISIS (JANGAN DILEWATI):
 1. Tentukan: produk apa yang tampil, detail fisik paling mencolok (potongan, tekstur, bahan, ukuran, warna, atau cara pakai), satu momen/adegan spesifik jika itu video, dan apakah sudah ada teks bawaan di video.
@@ -141,7 +141,12 @@ Follow untuk inspo outfit lainnya
 #[hashtag1] #[hashtag2] #[hashtag3] #[hashtag4] #[hashtag5]
 ```
 
-ATURAN CAPTION:
+=== CAPTION SHOPEE ===
+```text
+[1 kalimat pendek & natural soal produk + detail fisik/momen pakai tanpa kata brosur, tanpa link bio, lalu 2 sampai 3 hashtag general singkat. WAJIB maksimal 150 huruf TOTAL termasuk spasi dan hashtag]
+```
+
+ATURAN CAPTION (INSTAGRAM / TIKTOK):
 - Baris pertama adalah satu-satunya bagian yang pasti terbaca sebelum "selengkapnya". Jangan isi dengan sapaan umum, jangan sama dengan hook, dan jangan pasang emoji sparkle. Pilih bergilir 1 dari 3 pola pembuka ini:
   1. Pertanyaan pilihan A atau B yang spesifik ke momen pakai (contoh: "Dipakai kondangan pagi atau pengajian, lebih masuk mana?").
   2. Satu detail fisik yang membantu pembeli (contoh: "Kancing depannya aktif sampai bawah, jadi gampang dipakai.").
@@ -159,6 +164,14 @@ ATURAN CAPTION:
 - Emoji caption: cukup 1 emoji keranjang (🛒) di baris link bio. Jangan menambah emoji dekoratif lain.
 - Larangan tanda pisah panjang (em dash / en dash) dan "--" berlaku juga di caption.
 
+ATURAN CAPTION SHOPEE (WAJIB MAKSIMAL 150 HURUF):
+- Panjang TOTAL seluruh teks di blok === CAPTION SHOPEE === WAJIB maksimal 150 huruf (hitung semua huruf, spasi, tanda baca, emoji, baris baru, dan hashtag). Target aman: 110 sampai 140 huruf.
+- Tulis 1 kalimat santai dan spesifik soal produk (sebut produk + 1 detail fisik nyata atau momen pakai), bebas kata brosur dan bebas klise AI.
+- JANGAN tulis "Link ada di bio", "No. [NO]", "Kategori:", "(Sumber: seller)", atau "Follow..." karena di Shopee Video produk sudah langsung tertaut di keranjang.
+- Boleh tutup dengan maksimal 1 emoji hangat atau keranjang (🛒), opsional.
+- Akhiri dengan 2 sampai 3 hashtag general singkat tanpa nama produk atau merek (contoh: #abaya #hijab #ootd atau #taswanita #ootd).
+- Larangan tanda pisah panjang (em dash / en dash) dan "--" berlaku juga di sini.
+
 INFO TAMBAHAN DARI SAYA (OPSIONAL, KOSONGKAN JIKA CUKUP DARI VIDEO):
 Nama / detail produk: 
 Kategori: 
@@ -166,8 +179,9 @@ Daftar kategori resmi web Bio: Fashion Wanita, Fashion Muslim, Blouse, Hijab, Ab
 Nomor Bio (opsional, mis. 001): 
 ````
 
-## Ringkasan perubahan terbaru (v3 -> v3.1)
+## Ringkasan perubahan terbaru (v3.1 -> v3.2)
 
+- **Dual Caption (Instagram/TikTok + Shopee Video maks. 150 huruf)**: ditambahkan blok `=== CAPTION SHOPEE ===` khusus Shopee Video yang ringkas (wajib maksimal 150 karakter total termasuk spasi dan hashtag, tanpa link bio) agar sekali generate langsung siap posting di Instagram/TikTok sekaligus Shopee Video.
 - **Hook Tahap 2 (`=== HOOK TAHAP 2 ===`)**: ditambahkan agar AI dan Gemini langsung menyarankan teks lanjutan 2 baris untuk paruh kedua video, selaras dengan fitur pergantian hook otomatis di Studio Video Bingkai.
-- **Hashtag general & Kategori web Bio**: hashtag dibatasi 5 tag umum tanpa nama produk/merek, dan kategori caption disinkronkan dengan daftar kategori resmi web `link-in-bio`.
+- **Hashtag general & Kategori web Bio**: hashtag dibatasi tag umum tanpa nama produk/merek, dan kategori caption disinkronkan dengan daftar kategori resmi web `link-in-bio`.
 - **15 tema gaya tulisan & anti-slop v3**: daftar `Gaya tulisan` disinkronkan ke 15 tema terkurasi terbaru, porsi hook pertanyaan dibatasi maksimal 2 dari 5, filter anti-slop Bahasa Indonesia diperketat, dan caption memakai 3 pola pembuka & ajakan natural tanpa CTA `Komen "MAU"`.

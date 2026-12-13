@@ -36,6 +36,7 @@ import {
   applyBioCategoryToCaption,
   sanitizeCaptionGeneralHashtags,
   applyVideoNoToCaption,
+  enforceShopeeCaptionLimit,
   generateFrameAiCopy,
 } from './scripts/frame-ai-helper.mjs';
 import Tiktok from '@tobyg74/tiktok-api-dl';
@@ -719,7 +720,7 @@ function buildAffiliateVideoRecordInput(targetFilename, uploadMeta = {}) {
     studio_product_id: matchedProd?.id || '',
     studio_video_filename: relPath,
     studio_cover_filename: (uploadMeta.coverUrl || hasLocalCover) ? candidateCoverRel : '',
-    caption_notes: variantObj?.tiktokCaption || variantObj?.voiceOverScript || variantObj?.hookText || '',
+    caption_notes: variantObj?.tiktokCaption || variantObj?.shopeeCaption || variantObj?.voiceOverScript || variantObj?.hookText || '',
     affiliate_url: Array.from(
       new Set(
         [
@@ -1987,6 +1988,14 @@ const server = http.createServer(async (req, res) => {
             resolvedCategory || cleanCategory
           );
           result.parsed.detectedCategory = resolvedCategory;
+        }
+        if (result?.parsed) {
+          result.parsed.shopeeCaption = enforceShopeeCaptionLimit(result.parsed.shopeeCaption || '', {
+            fallbackCaption: result.parsed.caption || '',
+            productName: cleanName,
+            category: resolvedCategory || cleanCategory,
+            maxLen: 150,
+          });
         }
 
         sendJson(200, {
